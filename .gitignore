@@ -1,0 +1,34 @@
+# Git Ignore for Audio Relay / SyncSpeaker project
+
+# Temporary workspace directories (to be deleted, but ignored just in case)
+.tmp-audio-relay/
+.repo-temp/
+
+# Python files
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Flutter / Dart / Pub build files
+**/.dart_tool/
+**/build/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.pub-cache/
+**/.pub/
+
+# IDE files
+**/.idea/
+**/.vscode/
+**/*.iml
+**/*.ipr
+**/*.iws
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
