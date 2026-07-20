@@ -846,7 +846,7 @@ const QuickStats = (() => {
 ================================================================= */
 const Settings = (() => {
   const DEFAULTS = {
-    wsAddress:  'ws://localhost:8765',
+    wsAddress:  'http://localhost:5000',
     volume:     80,
     buffer:     500,
     syncDelay:  0,
