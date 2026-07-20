@@ -33,26 +33,24 @@
 
   <!-- ============================================================
        TOAST NOTIFICATION CONTAINER
-       Positioned fixed, top-right, stacked toasts appear here.
   ============================================================ -->
   <div id="toast-container" class="toast-container" role="alert" aria-live="polite" aria-atomic="true"></div>
 
   <!-- ============================================================
-       APP SHELL — wraps sidebar + main content
+       APP SHELL
   ============================================================ -->
   <div class="app-shell" id="app-shell">
 
-    <!-- ==========================================================
-         SIDEBAR
-         Collapsible navigation panel with logo + nav links.
-    ========================================================== -->
-    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+    <div class="main-wrapper">
 
-      <!-- Sidebar Header / Logo -->
-      <div class="sidebar__header">
-        <div class="sidebar__logo" aria-label="SyncSpeaker home">
-          <!-- Speaker wave icon (inline SVG, no external dependency) -->
-          <svg class="sidebar__logo-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false">
+      <!-- ========================================================
+           TOP NAVIGATION BAR
+      ======================================================== -->
+      <header class="topnav" role="banner">
+
+        <!-- Logo Area -->
+        <div class="topnav__logo" aria-label="SyncSpeaker Dashboard">
+          <svg class="topnav__logo-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false">
             <circle cx="16" cy="16" r="15" stroke="url(#logoGrad)" stroke-width="2"/>
             <path d="M11 11.5L20 16L11 20.5V11.5Z" fill="url(#logoGrad)"/>
             <path d="M22 12.5C23.5 13.8 23.5 18.2 22 19.5" stroke="url(#logoGrad)" stroke-width="1.8" stroke-linecap="round"/>
@@ -64,150 +62,8 @@
               </linearGradient>
             </defs>
           </svg>
-          <span class="sidebar__logo-text">SyncSpeaker</span>
+          <span class="topnav__logo-text">SyncSpeaker</span>
         </div>
-
-        <!-- Collapse toggle button -->
-        <button
-          class="sidebar__toggle"
-          id="sidebar-toggle"
-          aria-expanded="true"
-          aria-controls="sidebar"
-          aria-label="Collapse sidebar"
-          title="Toggle sidebar"
-        >
-          <!-- Hamburger / arrow icon -->
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-            <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-      </div>
-
-      <!-- Navigation Links -->
-      <nav class="sidebar__nav" aria-label="Sidebar navigation">
-        <ul class="sidebar__nav-list" role="list">
-
-          <!-- Home -->
-          <li class="sidebar__nav-item">
-            <button
-              class="sidebar__nav-link active"
-              id="nav-home"
-              data-page="home"
-              aria-current="page"
-              aria-label="Home"
-            >
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M3 9.5L12 3L21 9.5V20H15V14H9V20H3V9.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-              </svg>
-              <span class="nav-label">Home</span>
-            </button>
-          </li>
-
-          <!-- Devices -->
-          <li class="sidebar__nav-item">
-            <button
-              class="sidebar__nav-link"
-              id="nav-devices"
-              data-page="devices"
-              aria-label="Connected devices"
-            >
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="2" y="5" width="14" height="10" rx="1.5" stroke="currentColor" stroke-width="2"/>
-                <path d="M16 10H20L22 13V16H16V10Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-                <circle cx="6" cy="19" r="1" fill="currentColor"/>
-                <circle cx="18" cy="19" r="1" fill="currentColor"/>
-              </svg>
-              <span class="nav-label">Devices</span>
-              <span class="nav-badge" id="nav-device-count" aria-label="0 devices">0</span>
-            </button>
-          </li>
-
-          <!-- Logs -->
-          <li class="sidebar__nav-item">
-            <button
-              class="sidebar__nav-link"
-              id="nav-logs"
-              data-page="logs"
-              aria-label="Activity logs"
-            >
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M9 5H7A2 2 0 005 7V19A2 2 0 007 21H17A2 2 0 0019 19V7A2 2 0 0017 5H15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                <rect x="9" y="3" width="6" height="4" rx="1" stroke="currentColor" stroke-width="2"/>
-                <path d="M9 12H15M9 16H13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-              <span class="nav-label">Logs</span>
-            </button>
-          </li>
-
-          <!-- Settings -->
-          <li class="sidebar__nav-item">
-            <button
-              class="sidebar__nav-link"
-              id="nav-settings"
-              data-page="settings"
-              aria-label="Settings"
-            >
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
-                <path d="M19.4 15A1.65 1.65 0 0020 13.9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 000-2.83l-.34-.34a2 2 0 00-2.83 0 2 2 0 01-2.83 0 1.65 1.65 0 00-1.82-.33H11.1a1.65 1.65 0 00-1 1.51V7a2 2 0 01-2 2 2 2 0 00-2 2v.09A1.65 1.65 0 004.6 12.9a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 000 2.83l.34.34a2 2 0 002.83 0 2 2 0 012.83 0 1.65 1.65 0 001.82.33H12.9a1.65 1.65 0 001-1.51V20a2 2 0 012-2 2 2 0 002-2v-.09A1.65 1.65 0 0019.4 15z" stroke="currentColor" stroke-width="2"/>
-              </svg>
-              <span class="nav-label">Settings</span>
-            </button>
-          </li>
-
-          <!-- About -->
-          <li class="sidebar__nav-item">
-            <button
-              class="sidebar__nav-link"
-              id="nav-about"
-              data-page="about"
-              aria-label="About SyncSpeaker"
-            >
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
-                <path d="M12 8v4M12 16h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-              <span class="nav-label">About</span>
-            </button>
-          </li>
-
-        </ul>
-      </nav>
-
-      <!-- Sidebar Footer: version info -->
-      <div class="sidebar__footer">
-        <span class="sidebar__version">v1.0.0</span>
-        <span class="sidebar__footer-label">SyncSpeaker</span>
-      </div>
-
-    </aside>
-    <!-- /sidebar -->
-
-    <!-- ==========================================================
-         MAIN CONTENT AREA
-    ========================================================== -->
-    <div class="main-wrapper">
-
-      <!-- ========================================================
-           TOP NAVIGATION BAR
-      ======================================================== -->
-      <header class="topnav" role="banner">
-
-        <!-- Mobile hamburger toggle -->
-        <button
-          class="topnav__hamburger"
-          id="mobile-sidebar-toggle"
-          aria-label="Open navigation menu"
-          aria-expanded="false"
-          aria-controls="sidebar"
-        >
-          <span class="hamburger-line"></span>
-          <span class="hamburger-line"></span>
-          <span class="hamburger-line"></span>
-        </button>
-
-        <!-- Page title (changes per section) -->
-        <h1 class="topnav__title" id="page-title">Home</h1>
 
         <!-- Right cluster: status + IP + device count -->
         <div class="topnav__meta" role="status" aria-label="Server connection info">
@@ -240,494 +96,264 @@
 
         </div>
       </header>
-      <!-- /topnav -->
 
       <!-- ========================================================
            SCROLLABLE PAGE CONTENT
       ======================================================== -->
       <main class="main-content" id="main-content">
 
-        <!-- ======================================================
-             PAGE: HOME  (Player + Devices)
-        ====================================================== -->
-        <section class="page active" id="page-home" aria-labelledby="page-title">
-
-          <!-- Player + Sidebar layout -->
-          <div class="home-layout">
-
-            <!-- ================================================
-                 PLAYER CARD — center hero card
-            ================================================ -->
-            <div class="player-card glass-card" role="region" aria-label="Audio player">
-
-              <!-- Album / Audio art -->
-              <div class="player-card__art" aria-hidden="true">
-                <div class="art-rings">
-                  <div class="art-ring art-ring--outer"></div>
-                  <div class="art-ring art-ring--mid"></div>
-                  <div class="art-ring art-ring--inner"></div>
-                </div>
-                <!-- Speaker icon -->
-                <svg class="art-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                  <path d="M22 22L36 32L22 42V22Z" fill="url(#artGrad)"/>
-                  <path d="M40 24C43 26.5 43 37.5 40 40" stroke="url(#artGrad)" stroke-width="3" stroke-linecap="round"/>
-                  <path d="M44 20C49 24 49 40 44 44" stroke="url(#artGrad)" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
-                  <defs>
-                    <linearGradient id="artGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-                      <stop stop-color="#7c3aed"/>
-                      <stop offset="1" stop-color="#06b6d4"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
-                <!-- Pulse rings (visible when playing) -->
-                <div class="pulse-ring pulse-ring--1" aria-hidden="true"></div>
-                <div class="pulse-ring pulse-ring--2" aria-hidden="true"></div>
-              </div>
-
-              <!-- Track info -->
-              <div class="player-card__info">
-                <p class="player-card__now-playing">Now Playing</p>
-                <h2 class="player-card__filename" id="current-filename" title="sample.wav">sample.wav</h2>
-                <p class="player-card__duration" id="current-duration" aria-label="Duration: unknown">--:-- / --:--</p>
-              </div>
-
-              <!-- Progress bar -->
-              <div class="player-progress" role="group" aria-label="Playback progress">
-                <span class="player-progress__time" id="current-time" aria-label="Current time">0:00</span>
-                <div class="progress-track" id="progress-track" role="slider"
-                  aria-label="Seek audio"
-                  aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
-                  tabindex="0">
-                  <div class="progress-fill" id="progress-fill"></div>
-                  <div class="progress-thumb" id="progress-thumb"></div>
-                </div>
-                <span class="player-progress__time" id="total-time" aria-label="Total time">0:00</span>
-              </div>
-
-              <!-- Playback Controls -->
-              <div class="player-controls" role="group" aria-label="Playback controls">
-
-                <!-- Reconnect -->
-                <button
-                  class="ctrl-btn ctrl-btn--secondary"
-                  id="btn-reconnect"
-                  aria-label="Reconnect to server"
-                  title="Reconnect"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M23 4v6h-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    <path d="M1 20v-6h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                  </svg>
-                </button>
-
-                <!-- Stop -->
-                <button
-                  class="ctrl-btn ctrl-btn--secondary"
-                  id="btn-stop"
-                  aria-label="Stop playback"
-                  title="Stop"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>
-                  </svg>
-                </button>
-
-                <!-- Play / Pause (primary) -->
-                <button
-                  class="ctrl-btn ctrl-btn--primary"
-                  id="btn-play-pause"
-                  aria-label="Play audio"
-                  aria-pressed="false"
-                  title="Play / Pause"
-                >
-                  <!-- Play icon -->
-                  <svg class="icon-play" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M5 3L19 12L5 21V3Z" fill="currentColor"/>
-                  </svg>
-                  <!-- Pause icon (hidden initially) -->
-                  <svg class="icon-pause hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M6 4H10V20H6V4ZM14 4H18V20H14V4Z" fill="currentColor"/>
-                  </svg>
-                </button>
-
-                <!-- Pause (standalone, hidden – kept for future server-driven pause) -->
-                <button
-                  class="ctrl-btn ctrl-btn--secondary"
-                  id="btn-pause"
-                  aria-label="Pause playback"
-                  title="Pause"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M6 4H10V20H6V4ZM14 4H18V20H14V4Z" fill="currentColor"/>
-                  </svg>
-                </button>
-
-                <!-- Mute -->
-                <button
-                  class="ctrl-btn ctrl-btn--secondary"
-                  id="btn-mute"
-                  aria-label="Mute audio"
-                  aria-pressed="false"
-                  title="Mute / Unmute"
-                >
-                  <!-- Volume icon -->
-                  <svg class="icon-vol" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
-                    <path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                  </svg>
-                  <!-- Mute icon (hidden initially) -->
-                  <svg class="icon-mute hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
-                    <line x1="23" y1="9" x2="17" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    <line x1="17" y1="9" x2="23" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                  </svg>
-                </button>
-
-              </div>
-              <!-- /player-controls -->
-
-              <!-- Volume Slider -->
-              <div class="volume-control" role="group" aria-label="Volume control">
-                <svg class="volume-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
-                </svg>
-                <input
-                  type="range"
-                  id="volume-slider"
-                  class="volume-slider"
-                  min="0" max="100" value="80"
-                  aria-label="Volume"
-                  aria-valuemin="0" aria-valuemax="100" aria-valuenow="80"
-                />
-                <svg class="volume-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
-                  <path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                </svg>
-                <span class="volume-value" id="volume-value" aria-live="polite">80%</span>
-              </div>
-              <!-- /volume-control -->
-
-              <!-- Future placeholders — hidden, ready for Waveform & Equalizer -->
-              <div class="player-card__future" aria-hidden="true">
-                <div id="waveform-placeholder" class="future-placeholder" data-feature="waveform"></div>
-                <div id="equalizer-placeholder" class="future-placeholder" data-feature="equalizer"></div>
-              </div>
-
-            </div>
-            <!-- /player-card -->
-
-            <!-- ================================================
-                 QUICK STATS COLUMN (right of player on wide screens)
-            ================================================ -->
-            <aside class="quick-stats" aria-label="Quick stats">
-
-              <!-- Connection Info Card -->
-              <div class="stats-card glass-card">
-                <h3 class="stats-card__title">Connection</h3>
-                <ul class="stats-list">
-                  <li class="stats-list__item">
-                    <span class="stats-list__key">Status</span>
-                    <span class="stats-list__val status-chip" id="quick-conn-status">Connecting</span>
-                  </li>
-                  <li class="stats-list__item">
-                    <span class="stats-list__key">Server IP</span>
-                    <span class="stats-list__val" id="quick-server-ip">—</span>
-                  </li>
-                  <li class="stats-list__item">
-                    <span class="stats-list__key">Port</span>
-                    <span class="stats-list__val" id="quick-port">8765</span>
-                  </li>
-                  <li class="stats-list__item">
-                    <span class="stats-list__key">Latency</span>
-                    <span class="stats-list__val" id="quick-latency">—</span>
-                  </li>
-                </ul>
-              </div>
-
-              <!-- Playback Info Card -->
-              <div class="stats-card glass-card">
-                <h3 class="stats-card__title">Playback</h3>
-                <ul class="stats-list">
-                  <li class="stats-list__item">
-                    <span class="stats-list__key">File</span>
-                    <span class="stats-list__val" id="quick-file">—</span>
-                  </li>
-                  <li class="stats-list__item">
-                    <span class="stats-list__key">State</span>
-                    <span class="stats-list__val" id="quick-state">Idle</span>
-                  </li>
-                  <li class="stats-list__item">
-                    <span class="stats-list__key">Volume</span>
-                    <span class="stats-list__val" id="quick-volume">80%</span>
-                  </li>
-                </ul>
-              </div>
-
-              <!-- Future features placeholder card -->
-              <div class="stats-card glass-card future-card">
-                <h3 class="stats-card__title">Coming Soon</h3>
-                <ul class="future-features-list" aria-label="Planned features">
-                  <li data-feature="bluetooth">
-                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6.5 6.5L17.5 17.5M17.5 6.5L12 12L17.5 17.5M12 4v16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    Bluetooth
-                  </li>
-                  <li data-feature="waveform">
-                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2 12h2m0 0c1-4 2-4 3 0s2 4 3 0 2-4 3 0 2 4 3 0m0 0h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-                    Waveform
-                  </li>
-                  <li data-feature="multiroom">
-                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="10" width="7" height="7" rx="1" stroke="currentColor" stroke-width="2"/><rect x="14" y="10" width="7" height="7" rx="1" stroke="currentColor" stroke-width="2"/><path d="M6.5 10V7a2 2 0 012-2h7a2 2 0 012 2v3" stroke="currentColor" stroke-width="2"/></svg>
-                    Multi-Room
-                  </li>
-                  <li data-feature="webrtc">
-                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/><path d="M2 12h20M12 2a15.3 15.3 0 010 20M12 2a15.3 15.3 0 000 20" stroke="currentColor" stroke-width="2"/></svg>
-                    WebRTC
-                  </li>
-                </ul>
-              </div>
-
-            </aside>
-            <!-- /quick-stats -->
-
-          </div>
-          <!-- /home-layout -->
+        <div class="home-layout">
 
           <!-- ====================================================
-               CONNECTED DEVICES SECTION
+               LEFT COLUMN: PLAYER CARD
           ==================================================== -->
-          <section class="devices-section" id="devices-section" aria-labelledby="devices-heading">
-            <div class="section-header">
-              <h2 class="section-title" id="devices-heading">Connected Devices</h2>
-              <span class="section-count" id="device-count-badge" aria-live="polite">0 devices</span>
-            </div>
+          <div class="player-card glass-card" role="region" aria-label="Audio player">
 
-            <!-- Device grid -->
-            <div class="device-grid" id="device-grid" role="list" aria-label="Connected devices list">
-
-              <!-- Empty state (shown when no devices) -->
-              <div class="device-empty" id="device-empty" role="listitem">
-                <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                  <circle cx="32" cy="32" r="30" stroke="currentColor" stroke-width="2" opacity="0.3"/>
-                  <path d="M20 28L32 22L44 28V42H20V28Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" opacity="0.5"/>
-                  <circle cx="32" cy="52" r="2" fill="currentColor" opacity="0.5"/>
-                  <line x1="32" y1="42" x2="32" y2="50" stroke="currentColor" stroke-width="2" opacity="0.5"/>
-                </svg>
-                <p>No devices connected yet.</p>
-                <p class="device-empty__hint">Devices will appear here when they connect to the server.</p>
+            <!-- Album / Audio art -->
+            <div class="player-card__art" aria-hidden="true">
+              <div class="art-rings">
+                <div class="art-ring art-ring--outer"></div>
+                <div class="art-ring art-ring--mid"></div>
+                <div class="art-ring art-ring--inner"></div>
               </div>
-
-              <!-- Device cards are dynamically injected here by script.js -->
-
-            </div>
-            <!-- /device-grid -->
-          </section>
-          <!-- /devices-section -->
-
-        </section>
-        <!-- /page-home -->
-
-        <!-- ======================================================
-             PAGE: DEVICES  (full device view)
-        ====================================================== -->
-        <section class="page" id="page-devices" aria-labelledby="page-title" hidden>
-          <div class="section-header">
-            <h2 class="section-title">All Devices</h2>
-            <span class="section-count" aria-live="polite" id="all-device-count">0 devices</span>
-          </div>
-          <div class="device-grid" id="all-device-grid" role="list" aria-label="All devices"></div>
-        </section>
-
-        <!-- ======================================================
-             PAGE: LOGS
-        ====================================================== -->
-        <section class="page" id="page-logs" aria-labelledby="page-title" hidden>
-          <div class="section-header">
-            <h2 class="section-title">Activity Logs</h2>
-            <button class="btn-ghost" id="btn-clear-logs" aria-label="Clear all logs">Clear</button>
-          </div>
-          <div class="log-panel glass-card" role="log" aria-live="polite" aria-label="Activity log">
-            <ul class="log-list" id="log-list">
-              <li class="log-entry log-entry--info">
-                <span class="log-time" aria-label="Time">00:00:00</span>
-                <span class="log-msg">SyncSpeaker initialized.</span>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <!-- ======================================================
-             PAGE: SETTINGS
-        ====================================================== -->
-        <section class="page" id="page-settings" aria-labelledby="page-title" hidden>
-          <div class="section-header">
-            <h2 class="section-title">Settings</h2>
-          </div>
-
-          <form class="settings-form glass-card" id="settings-form" novalidate aria-label="Application settings">
-
-            <!-- Appearance group -->
-            <fieldset class="settings-group">
-              <legend class="settings-group__title">Appearance</legend>
-
-              <!-- Theme toggle -->
-              <div class="settings-row">
-                <label class="settings-label" id="label-dark-mode">
-                  <span class="settings-label__text">Dark Mode</span>
-                  <span class="settings-label__desc">Use dark color scheme</span>
-                </label>
-                <button
-                  type="button"
-                  class="toggle-switch"
-                  id="toggle-dark-mode"
-                  role="switch"
-                  aria-checked="true"
-                  aria-labelledby="label-dark-mode"
-                >
-                  <span class="toggle-switch__thumb" aria-hidden="true"></span>
-                </button>
-              </div>
-
-            </fieldset>
-
-            <!-- Audio group -->
-            <fieldset class="settings-group">
-              <legend class="settings-group__title">Audio</legend>
-
-              <!-- Volume -->
-              <div class="settings-row settings-row--col">
-                <label class="settings-label" for="settings-volume">
-                  <span class="settings-label__text">Default Volume</span>
-                  <span class="settings-label__desc">Initial playback volume (0–100)</span>
-                </label>
-                <div class="settings-input-group">
-                  <input type="range" id="settings-volume" class="volume-slider" min="0" max="100" value="80" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80" />
-                  <span class="settings-range-val" id="settings-volume-val" aria-live="polite">80</span>
-                </div>
-              </div>
-
-              <!-- Audio Buffer -->
-              <div class="settings-row settings-row--col">
-                <label class="settings-label" for="settings-buffer">
-                  <span class="settings-label__text">Audio Buffer (ms)</span>
-                  <span class="settings-label__desc">Buffer size in milliseconds</span>
-                </label>
-                <input type="number" id="settings-buffer" class="settings-input" min="0" max="5000" value="500" placeholder="500" aria-label="Audio buffer in milliseconds" />
-              </div>
-
-              <!-- Sync Delay -->
-              <div class="settings-row settings-row--col">
-                <label class="settings-label" for="settings-sync-delay">
-                  <span class="settings-label__text">Sync Delay (ms)</span>
-                  <span class="settings-label__desc">Delay before synchronized playback starts</span>
-                </label>
-                <input type="number" id="settings-sync-delay" class="settings-input" min="0" max="10000" value="0" placeholder="0" aria-label="Sync delay in milliseconds" />
-              </div>
-
-            </fieldset>
-
-            <!-- Network group -->
-            <fieldset class="settings-group">
-              <legend class="settings-group__title">Network</legend>
-
-              <!-- WebSocket Address -->
-              <div class="settings-row settings-row--col">
-                <label class="settings-label" for="settings-ws-address">
-                  <span class="settings-label__text">WebSocket Address</span>
-                  <span class="settings-label__desc">Server WebSocket URL (e.g., ws://192.168.1.1:8765)</span>
-                </label>
-                <input
-                  type="url"
-                  id="settings-ws-address"
-                  class="settings-input"
-                  value="ws://localhost:8765"
-                  placeholder="ws://192.168.1.1:8765"
-                  aria-label="WebSocket server address"
-                  pattern="^wss?://.+"
-                />
-              </div>
-
-            </fieldset>
-
-            <!-- Save button -->
-            <div class="settings-actions">
-              <button type="submit" class="btn-primary" id="btn-save-settings">
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-                  <path d="M17 21v-8H7v8M7 3v5h8" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-                </svg>
-                Save Settings
-              </button>
-              <button type="button" class="btn-ghost" id="btn-reset-settings">
-                Reset Defaults
-              </button>
-            </div>
-
-          </form>
-        </section>
-        <!-- /page-settings -->
-
-        <!-- ======================================================
-             PAGE: ABOUT
-        ====================================================== -->
-        <section class="page" id="page-about" aria-labelledby="page-title" hidden>
-          <div class="about-layout">
-
-            <div class="about-hero glass-card">
-              <!-- Large logo -->
-              <svg class="about-logo" viewBox="0 0 80 80" fill="none" aria-hidden="true">
-                <circle cx="40" cy="40" r="38" stroke="url(#aboutGrad)" stroke-width="2"/>
-                <path d="M28 27L52 40L28 53V27Z" fill="url(#aboutGrad)"/>
-                <path d="M56 30C60 33 60 47 56 50" stroke="url(#aboutGrad)" stroke-width="3" stroke-linecap="round"/>
-                <path d="M61 25C67 30 67 50 61 55" stroke="url(#aboutGrad)" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>
+              <svg class="art-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <path d="M22 22L36 32L22 42V22Z" fill="url(#artGrad)"/>
+                <path d="M40 24C43 26.5 43 37.5 40 40" stroke="url(#artGrad)" stroke-width="3" stroke-linecap="round"/>
+                <path d="M44 20C49 24 49 40 44 44" stroke="url(#artGrad)" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
                 <defs>
-                  <linearGradient id="aboutGrad" x1="0" y1="0" x2="80" y2="80" gradientUnits="userSpaceOnUse">
+                  <linearGradient id="artGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
                     <stop stop-color="#7c3aed"/>
                     <stop offset="1" stop-color="#06b6d4"/>
                   </linearGradient>
                 </defs>
               </svg>
-              <h2 class="about-name">SyncSpeaker</h2>
-              <p class="about-version">Version 1.0.0</p>
-              <p class="about-tagline">Synchronize audio playback across all your devices — over WiFi, in real-time.</p>
+              <div class="pulse-ring pulse-ring--1" aria-hidden="true"></div>
+              <div class="pulse-ring pulse-ring--2" aria-hidden="true"></div>
             </div>
 
-            <div class="about-info glass-card">
-              <h3 class="about-info__title">Technology Stack</h3>
-              <ul class="tech-list">
-                <li><span class="tech-badge">Python</span> Backend Runtime</li>
-                <li><span class="tech-badge">Flask</span> Web Framework</li>
-                <li><span class="tech-badge">Flask-SocketIO</span> WebSocket bridge</li>
-                <li><span class="tech-badge">WebSockets</span> Real-time communication</li>
-                <li><span class="tech-badge">HTML / CSS / JS</span> Frontend</li>
-              </ul>
-              <h3 class="about-info__title" style="margin-top:1.5rem">Planned Features</h3>
-              <ul class="tech-list">
-                <li><span class="tech-badge tech-badge--future">Soon</span> Bluetooth support</li>
-                <li><span class="tech-badge tech-badge--future">Soon</span> WiFi Direct</li>
-                <li><span class="tech-badge tech-badge--future">Soon</span> Waveform visualization</li>
-                <li><span class="tech-badge tech-badge--future">Soon</span> Multi-Room audio</li>
-                <li><span class="tech-badge tech-badge--future">Soon</span> WebRTC streaming</li>
-              </ul>
+            <!-- Track info -->
+            <div class="player-card__info">
+              <p class="player-card__now-playing">Now Playing</p>
+              <h2 class="player-card__filename" id="current-filename" title="sample.wav">sample.wav</h2>
+              <p class="player-card__duration" id="current-duration" aria-label="Duration: unknown">--:-- / --:--</p>
+            </div>
+
+            <!-- Progress bar -->
+            <div class="player-progress" role="group" aria-label="Playback progress">
+              <span class="player-progress__time" id="current-time" aria-label="Current time">0:00</span>
+              <div class="progress-track" id="progress-track" role="slider"
+                aria-label="Seek audio"
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
+                tabindex="0">
+                <div class="progress-fill" id="progress-fill"></div>
+                <div class="progress-thumb" id="progress-thumb"></div>
+              </div>
+              <span class="player-progress__time" id="total-time" aria-label="Total time">0:00</span>
+            </div>
+
+            <!-- Playback Controls -->
+            <div class="player-controls" role="group" aria-label="Playback controls">
+
+              <!-- Reconnect -->
+              <button
+                class="ctrl-btn ctrl-btn--secondary"
+                id="btn-reconnect"
+                aria-label="Reconnect to server"
+                title="Reconnect"
+              >
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M23 4v6h-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M1 20v-6h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+
+              <!-- Stop -->
+              <button
+                class="ctrl-btn ctrl-btn--secondary"
+                id="btn-stop"
+                aria-label="Stop playback"
+                title="Stop"
+              >
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>
+                </svg>
+              </button>
+
+              <!-- Play / Pause (primary) -->
+              <button
+                class="ctrl-btn ctrl-btn--primary"
+                id="btn-play-pause"
+                aria-label="Play audio"
+                aria-pressed="false"
+                title="Play / Pause"
+              >
+                <svg class="icon-play" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M5 3L19 12L5 21V3Z" fill="currentColor"/>
+                </svg>
+                <svg class="icon-pause hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M6 4H10V20H6V4ZM14 4H18V20H14V4Z" fill="currentColor"/>
+                </svg>
+              </button>
+
+              <!-- Mute -->
+              <button
+                class="ctrl-btn ctrl-btn--secondary"
+                id="btn-mute"
+                aria-label="Mute audio"
+                aria-pressed="false"
+                title="Mute / Unmute"
+              >
+                <svg class="icon-vol" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
+                  <path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                <svg class="icon-mute hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
+                  <line x1="23" y1="9" x2="17" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                  <line x1="17" y1="9" x2="23" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+              </button>
+
+            </div>
+
+            <!-- Volume Slider -->
+            <div class="volume-control" role="group" aria-label="Volume control">
+              <svg class="volume-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
+              </svg>
+              <input
+                type="range"
+                id="volume-slider"
+                class="volume-slider"
+                min="0" max="100" value="80"
+                aria-label="Volume"
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow="80"
+              />
+              <span class="volume-value" id="volume-value" aria-live="polite">80%</span>
             </div>
 
           </div>
+
+          <!-- ====================================================
+               RIGHT COLUMN: UNIFIED SETTINGS & STATS
+          ==================================================== -->
+          <div class="side-panel">
+
+            <!-- Connection Info Card -->
+            <div class="stats-card glass-card">
+              <h3 class="stats-card__title">System Status</h3>
+              <ul class="stats-list">
+                <li class="stats-list__item">
+                  <span class="stats-list__key">Status</span>
+                  <span class="stats-list__val status-chip" id="quick-conn-status">Connecting</span>
+                </li>
+                <li class="stats-list__item">
+                  <span class="stats-list__key">Server Host</span>
+                  <span class="stats-list__val" id="quick-server-ip">—</span>
+                </li>
+                <li class="stats-list__item">
+                  <span class="stats-list__key">Port</span>
+                  <span class="stats-list__val" id="quick-port">5000</span>
+                </li>
+                <li class="stats-list__item">
+                  <span class="stats-list__key">Latency</span>
+                  <span class="stats-list__val" id="quick-latency">—</span>
+                </li>
+              </ul>
+            </div>
+
+            <!-- Settings Card -->
+            <form class="settings-form glass-card" id="settings-form" novalidate aria-label="Application settings">
+              <h3 class="stats-card__title">Settings</h3>
+
+              <div class="settings-group">
+                <!-- Theme toggle -->
+                <div class="settings-row">
+                  <label class="settings-label" id="label-dark-mode">
+                    <span class="settings-label__text">Dark Theme</span>
+                  </label>
+                  <button
+                    type="button"
+                    class="toggle-switch"
+                    id="toggle-dark-mode"
+                    role="switch"
+                    aria-checked="true"
+                    aria-labelledby="label-dark-mode"
+                  >
+                    <span class="toggle-switch__thumb" aria-hidden="true"></span>
+                  </button>
+                </div>
+
+                <!-- WebSocket Address -->
+                <div class="settings-row settings-row--col">
+                  <label class="settings-label" for="settings-ws-address">
+                    <span class="settings-label__text">Server Address</span>
+                  </label>
+                  <input
+                    type="url"
+                    id="settings-ws-address"
+                    class="settings-input"
+                    value="http://localhost:5000"
+                    placeholder="http://192.168.1.100:5000"
+                    aria-label="WebSocket server address"
+                    pattern="^(wss?|https?)://.+"
+                  />
+                </div>
+
+                <!-- Sync Delay -->
+                <div class="settings-row settings-row--col">
+                  <label class="settings-label" for="settings-sync-delay">
+                    <span class="settings-label__text">Sync Delay (ms)</span>
+                  </label>
+                  <input type="number" id="settings-sync-delay" class="settings-input" min="0" max="10000" value="0" placeholder="0" aria-label="Sync delay in milliseconds" />
+                </div>
+              </div>
+
+              <!-- Save button -->
+              <div class="settings-actions">
+                <button type="submit" class="btn-primary" id="btn-save-settings">
+                  Save Settings
+                </button>
+                <button type="button" class="btn-ghost" id="btn-reset-settings">
+                  Reset
+                </button>
+              </div>
+            </form>
+
+          </div>
+
+        </div>
+
+        <!-- ====================================================
+             CONNECTED DEVICES SECTION
+        ==================================================== -->
+        <section class="devices-section" id="devices-section" aria-labelledby="devices-heading">
+          <div class="section-header">
+            <h2 class="section-title" id="devices-heading">Connected Devices</h2>
+            <span class="section-count" id="device-count-badge" aria-live="polite">0 devices</span>
+          </div>
+
+          <div class="device-grid" id="device-grid" role="list" aria-label="Connected devices list">
+            <!-- Empty state -->
+            <div class="device-empty" id="device-empty" role="listitem">
+              <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <circle cx="32" cy="32" r="30" stroke="currentColor" stroke-width="2" opacity="0.3"/>
+                <path d="M20 28L32 22L44 28V42H20V28Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" opacity="0.5"/>
+                <circle cx="32" cy="52" r="2" fill="currentColor" opacity="0.5"/>
+                <line x1="32" y1="42" x2="32" y2="50" stroke="currentColor" stroke-width="2" opacity="0.5"/>
+              </svg>
+              <p>No devices connected yet.</p>
+              <p class="device-empty__hint">Devices will appear here when they connect to the server.</p>
+            </div>
+          </div>
         </section>
-        <!-- /page-about -->
 
       </main>
-      <!-- /main-content -->
 
     </div>
-    <!-- /main-wrapper -->
 
   </div>
-  <!-- /app-shell -->
-
-  <!-- ============================================================
-       SIDEBAR OVERLAY (mobile — tap to close)
-  ============================================================ -->
-  <div class="sidebar-overlay" id="sidebar-overlay" aria-hidden="true"></div>
 
   <!-- ============================================================
        SOCKET.IO CLIENT LIBRARY

@@ -1,9 +1,9 @@
 /* =================================================================
    SYNCSPEAKER — script.js
-   Complete Vanilla JS Client
-   Features: WebSocket, Audio Engine, Device Registry, Toast
-             Notifications, Settings, Sidebar, Keyboard Shortcuts,
-             Progress Bar, Volume Control, Logs, Theme Toggle
+   Simplified Single-Page Vanilla JS Client
+   Features: Socket.IO, Audio Engine, Device Registry, Toast
+             Notifications, Settings Persistence, Keyboard Shortcuts,
+             Progress Bar, Volume Control, Theme Toggle
    Author: SyncSpeaker Team  |  Version: 1.0.0
 ================================================================= */
 
@@ -11,10 +11,10 @@
 
 /* =================================================================
    1. CONFIGURATION & CONSTANTS
-   Central config object — edit WebSocket URL here or via Settings.
+   Central config object.
 ================================================================= */
 const CONFIG = {
-  /** Default WebSocket server address */
+  /** Default Socket.IO server address */
   wsAddress: 'http://localhost:5000',
 
   /** Audio file served from the web/ directory */
@@ -30,19 +30,16 @@ const CONFIG = {
   /** Toast auto-dismiss duration (ms) */
   toastDuration: 4000,
 
-  /** Maximum log entries before pruning */
-  maxLogEntries: 200,
-
   /** Settings localStorage key */
   storageKey: 'syncspeaker_settings',
 };
 
 /* =================================================================
    2. APPLICATION STATE
-   Single source of truth — all mutable state lives here.
+   Single source of truth.
 ================================================================= */
 const STATE = {
-  /** WebSocket connection reference */
+  /** Socket.IO reference */
   socket: null,
 
   /** Connection lifecycle state */
@@ -63,17 +60,8 @@ const STATE = {
   /** Current volume (0–100) */
   volume: 80,
 
-  /** Connected devices registry { id -> { name, os, latency, status, connectedAt } } */
+  /** Connected devices registry { id -> { name, os, latency, status } } */
   devices: new Map(),
-
-  /** Current page id */
-  activePage: 'home',
-
-  /** Is sidebar collapsed */
-  sidebarCollapsed: false,
-
-  /** Is sidebar open on mobile */
-  mobileSidebarOpen: false,
 
   /** Progress animation frame handle */
   progressRafId: null,
@@ -87,35 +75,18 @@ const STATE = {
 
 /* =================================================================
    3. DOM REFERENCES
-   Cached element lookups — never query the DOM inside loops.
+   Cached element lookups.
 ================================================================= */
 const DOM = {
   /* Layout */
   appShell:           document.getElementById('app-shell'),
-  sidebar:            document.getElementById('sidebar'),
-  sidebarToggle:      document.getElementById('sidebar-toggle'),
-  mobileSidebarToggle:document.getElementById('mobile-sidebar-toggle'),
-  sidebarOverlay:     document.getElementById('sidebar-overlay'),
 
   /* Top nav */
-  pageTitle:          document.getElementById('page-title'),
   connIndicator:      document.getElementById('conn-indicator'),
   connDot:            document.getElementById('conn-dot'),
   connLabel:          document.getElementById('conn-label'),
   currentIp:          document.getElementById('current-ip'),
   deviceCountDisplay: document.getElementById('device-count-display'),
-
-  /* Nav links */
-  navLinks:           document.querySelectorAll('.sidebar__nav-link'),
-  navDeviceCount:     document.getElementById('nav-device-count'),
-
-  /* Pages */
-  pages:              document.querySelectorAll('.page'),
-  pageHome:           document.getElementById('page-home'),
-  pageDevices:        document.getElementById('page-devices'),
-  pageLogs:           document.getElementById('page-logs'),
-  pageSettings:       document.getElementById('page-settings'),
-  pageAbout:          document.getElementById('page-about'),
 
   /* Player */
   playerCard:         document.querySelector('.player-card'),
@@ -129,7 +100,6 @@ const DOM = {
 
   /* Controls */
   btnPlayPause:       document.getElementById('btn-play-pause'),
-  btnPause:           document.getElementById('btn-pause'),
   btnStop:            document.getElementById('btn-stop'),
   btnReconnect:       document.getElementById('btn-reconnect'),
   btnMute:            document.getElementById('btn-mute'),
@@ -147,27 +117,15 @@ const DOM = {
   quickServerIp:      document.getElementById('quick-server-ip'),
   quickPort:          document.getElementById('quick-port'),
   quickLatency:       document.getElementById('quick-latency'),
-  quickFile:          document.getElementById('quick-file'),
-  quickState:         document.getElementById('quick-state'),
-  quickVolume:        document.getElementById('quick-volume'),
 
   /* Devices */
   deviceGrid:         document.getElementById('device-grid'),
   deviceEmpty:        document.getElementById('device-empty'),
-  allDeviceGrid:      document.getElementById('all-device-grid'),
   deviceCountBadge:   document.getElementById('device-count-badge'),
-  allDeviceCount:     document.getElementById('all-device-count'),
-
-  /* Logs */
-  logList:            document.getElementById('log-list'),
-  btnClearLogs:       document.getElementById('btn-clear-logs'),
 
   /* Settings */
   settingsForm:       document.getElementById('settings-form'),
   toggleDarkMode:     document.getElementById('toggle-dark-mode'),
-  settingsVolume:     document.getElementById('settings-volume'),
-  settingsVolumeVal:  document.getElementById('settings-volume-val'),
-  settingsBuffer:     document.getElementById('settings-buffer'),
   settingsSyncDelay:  document.getElementById('settings-sync-delay'),
   settingsWsAddress:  document.getElementById('settings-ws-address'),
   btnSaveSettings:    document.getElementById('btn-save-settings'),
@@ -179,7 +137,7 @@ const DOM = {
 
 /* =================================================================
    4. AUDIO ENGINE
-   Wraps the native HTMLAudioElement with clean play/pause/stop API.
+   Controls the local audio playback.
 ================================================================= */
 const AudioEngine = (() => {
   const audio = new Audio(CONFIG.audioFile);
@@ -193,10 +151,7 @@ const AudioEngine = (() => {
       _updatePlayUI(true);
       _startProgressLoop();
       Toast.show('Audio Started', '▶ Playback has begun.', 'success');
-      Log.add('Playback started.', 'success');
-      QuickStats.updateState('Playing');
     }).catch(err => {
-      Log.add(`Playback error: ${err.message}`, 'error');
       Toast.show('Playback Error', err.message, 'error');
     });
   }
@@ -208,8 +163,6 @@ const AudioEngine = (() => {
     _updatePlayUI(false);
     _stopProgressLoop();
     Toast.show('Audio Paused', '⏸ Playback paused.', 'warning');
-    Log.add('Playback paused.', 'warning');
-    QuickStats.updateState('Paused');
   }
 
   /** Stop playback and reset to start */
@@ -221,8 +174,6 @@ const AudioEngine = (() => {
     _stopProgressLoop();
     _updateProgress(0, audio.duration || 0);
     Toast.show('Audio Stopped', '⏹ Playback stopped.', 'info');
-    Log.add('Playback stopped.', 'info');
-    QuickStats.updateState('Idle');
   }
 
   /** Toggle play/pause */
@@ -242,7 +193,6 @@ const AudioEngine = (() => {
     DOM.volumeValue.textContent = `${clamped}%`;
     DOM.volumeSlider.value = clamped;
     DOM.volumeSlider.setAttribute('aria-valuenow', clamped);
-    QuickStats.updateVolume(clamped);
   }
 
   /** Toggle mute */
@@ -250,7 +200,6 @@ const AudioEngine = (() => {
     STATE.isMuted = !STATE.isMuted;
     audio.muted = STATE.isMuted;
     _updateMuteUI(STATE.isMuted);
-    Log.add(STATE.isMuted ? 'Audio muted.' : 'Audio unmuted.', 'info');
   }
 
   /** Seek to a fraction (0.0–1.0) of the track */
@@ -268,8 +217,6 @@ const AudioEngine = (() => {
     const shortName = filename.split('/').pop();
     DOM.currentFilename.textContent = shortName;
     DOM.currentFilename.title = shortName;
-    QuickStats.updateFile(shortName);
-    Log.add(`Audio file set: ${shortName}`, 'info');
   }
 
   /* ---- Private helpers ---- */
@@ -332,17 +279,10 @@ const AudioEngine = (() => {
     _updatePlayUI(false);
     _stopProgressLoop();
     _updateProgress(0, audio.duration || 0);
-    QuickStats.updateState('Idle');
-    Log.add('Playback finished.', 'success');
   });
 
   audio.addEventListener('loadedmetadata', () => {
     _updateProgress(0, audio.duration);
-    Log.add(`Audio loaded. Duration: ${_formatTime(audio.duration)}`, 'info');
-  });
-
-  audio.addEventListener('error', () => {
-    Log.add('Failed to load audio file.', 'error');
   });
 
   return { play, pause, stop, togglePlayPause, setVolume, toggleMute, seekTo, setFile };
@@ -350,7 +290,7 @@ const AudioEngine = (() => {
 
 /* =================================================================
    5. SOCKET.IO MANAGER
-   Handles connection lifecycle with Socket.IO protocol.
+   Handles connection lifecycle with Socket.IO.
 ================================================================= */
 const WSManager = (() => {
 
@@ -362,26 +302,24 @@ const WSManager = (() => {
 
     let address = Settings.get('wsAddress') || CONFIG.wsAddress;
     
-    // Automatically use the page's served origin if loaded via HTTP on a local network/localhost
+    // Automatically use the page's served origin if loaded via HTTP locally
     if (window.location.protocol.startsWith('http') && 
         !window.location.hostname.includes('vercel.app') &&
         window.location.port) {
       address = window.location.origin;
     }
 
-    // Normalize address protocol to HTTP/HTTPS for Socket.IO
+    // Normalize protocol
     address = address.replace(/^ws/, 'http');
 
-    Log.add(`Connecting to server at ${address}…`, 'info');
     _setConnState('connecting');
 
     try {
       STATE.socket = io(address, {
-        reconnection: false, // We handle reconnection logic manually with exponential back-off
+        reconnection: false, // Handle reconnection manually with back-off
         timeout: 5000
       });
     } catch (err) {
-      Log.add(`Connection error: ${err.message}`, 'error');
       _scheduleReconnect();
       return;
     }
@@ -433,7 +371,7 @@ const WSManager = (() => {
     });
   }
 
-  /** Disconnect gracefully — disables auto-reconnect */
+  /** Disconnect gracefully */
   function disconnect() {
     _clearReconnectTimer();
     if (STATE.socket) {
@@ -446,9 +384,8 @@ const WSManager = (() => {
     _setConnState('disconnected');
   }
 
-  /** Reconnect manually (resets delay) */
+  /** Reconnect manually */
   function reconnect() {
-    Log.add('Manual reconnect triggered.', 'info');
     STATE.reconnectDelay = CONFIG.reconnect.initialDelay;
     disconnect();
     connect();
@@ -458,15 +395,12 @@ const WSManager = (() => {
   function send(payload) {
     if (STATE.socket && STATE.socket.connected) {
       STATE.socket.emit('message', payload);
-    } else {
-      Log.add('Cannot send message — not connected.', 'warning');
     }
   }
 
   /* ---- Private ---- */
 
   function _onOpen() {
-    Log.add('Connected to server.', 'success');
     _setConnState('connected');
     Toast.show('Connected', 'Socket.IO connection established.', 'success');
     STATE.reconnectDelay = CONFIG.reconnect.initialDelay;
@@ -475,14 +409,13 @@ const WSManager = (() => {
   }
 
   function _onClose(reason) {
-    Log.add(`Disconnected (reason: ${reason}).`, 'warning');
     _setConnState('disconnected');
     _stopPing();
     _scheduleReconnect();
   }
 
-  function _onError(err) {
-    Log.add(`Connection error: ${err.message || err}`, 'error');
+  function _onError() {
+    _scheduleReconnect();
   }
 
   function _setConnState(state) {
@@ -509,7 +442,6 @@ const WSManager = (() => {
     _clearReconnectTimer();
     _setConnState('reconnecting');
     const delay = STATE.reconnectDelay;
-    Log.add(`Reconnecting in ${(delay / 1000).toFixed(1)}s…`, 'info');
 
     STATE.reconnectTimer = setTimeout(() => {
       connect();
@@ -536,7 +468,7 @@ const WSManager = (() => {
       if (STATE.socket && STATE.socket.connected) {
         STATE.socket.emit('ping_latency');
       }
-    }, 10000); // every 10 seconds
+    }, 10000);
   }
 
   function _stopPing() {
@@ -555,9 +487,14 @@ const WSManager = (() => {
   }
 
   function _extractIPFromURL() {
-    const address = Settings.get('wsAddress') || CONFIG.wsAddress;
+    let address = Settings.get('wsAddress') || CONFIG.wsAddress;
+    if (window.location.protocol.startsWith('http') && 
+        !window.location.hostname.includes('vercel.app') &&
+        window.location.port) {
+      address = window.location.origin;
+    }
     try {
-      const url = new URL(address);
+      const url = new URL(address.replace(/^ws/, 'http'));
       const ip = url.hostname;
       DOM.currentIp.textContent = ip;
       DOM.quickServerIp.textContent = ip;
@@ -572,13 +509,13 @@ const WSManager = (() => {
 
 /* =================================================================
    6. DEVICE REGISTRY
-   Tracks connected devices and renders their cards.
+   Tracks connected devices.
 ================================================================= */
 const DeviceRegistry = (() => {
 
   /** Add or update a device */
   function addDevice(device) {
-    const id = device.id || _generateId();
+    const id = device.id;
     const existing = STATE.devices.has(id);
     STATE.devices.set(id, {
       id,
@@ -586,14 +523,12 @@ const DeviceRegistry = (() => {
       os:          device.os          || 'Unknown OS',
       latency:     device.latency     || '—',
       status:      device.status      || 'connected',
-      connectedAt: device.connectedAt || new Date().toLocaleTimeString(),
     });
     _renderDevices();
     _updateCounts();
 
     if (!existing) {
       Toast.show('Device Connected', `${device.name || 'A device'} joined.`, 'success');
-      Log.add(`Device connected: ${device.name || id}`, 'success');
     }
   }
 
@@ -602,7 +537,6 @@ const DeviceRegistry = (() => {
     const device = STATE.devices.get(id);
     if (device) {
       Toast.show('Device Disconnected', `${device.name} disconnected.`, 'warning');
-      Log.add(`Device disconnected: ${device.name}`, 'warning');
       STATE.devices.delete(id);
       _renderDevices();
       _updateCounts();
@@ -626,18 +560,14 @@ const DeviceRegistry = (() => {
     /* Toggle empty state */
     DOM.deviceEmpty.style.display = hasDevices ? 'none' : 'flex';
 
-    /* Remove old cards (not the empty-state div) */
+    /* Remove old cards */
     const oldCards = DOM.deviceGrid.querySelectorAll('.device-card');
     oldCards.forEach(card => card.remove());
-
-    const oldAllCards = DOM.allDeviceGrid.querySelectorAll('.device-card');
-    oldAllCards.forEach(card => card.remove());
 
     /* Render each device */
     STATE.devices.forEach(device => {
       const card = _createCard(device);
-      DOM.deviceGrid.appendChild(card.cloneNode(true));
-      DOM.allDeviceGrid.appendChild(card);
+      DOM.deviceGrid.appendChild(card);
     });
   }
 
@@ -671,10 +601,6 @@ const DeviceRegistry = (() => {
           <span class="device-meta-row__key">Latency</span>
           <span class="device-meta-row__val">${_escapeHTML(String(device.latency))}</span>
         </div>
-        <div class="device-meta-row">
-          <span class="device-meta-row__key">Since</span>
-          <span class="device-meta-row__val">${_escapeHTML(device.connectedAt)}</span>
-        </div>
       </div>
     `;
 
@@ -695,21 +621,13 @@ const DeviceRegistry = (() => {
     if (lc.includes('linux')) {
       return `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/><path d="M9 9h.01M15 9h.01M9.5 15a5 5 0 005 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
     }
-    /* Generic device icon */
     return `<svg viewBox="0 0 24 24" fill="none"><rect x="2" y="5" width="14" height="10" rx="1.5" stroke="currentColor" stroke-width="2"/><path d="M16 10h4l2 3v3h-6V10z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="6" cy="19" r="1" fill="currentColor"/><circle cx="18" cy="19" r="1" fill="currentColor"/></svg>`;
   }
 
   function _updateCounts() {
     const count = STATE.devices.size;
     DOM.deviceCountDisplay.textContent = count;
-    DOM.navDeviceCount.textContent = count;
-    DOM.navDeviceCount.setAttribute('aria-label', `${count} devices`);
     DOM.deviceCountBadge.textContent = `${count} device${count !== 1 ? 's' : ''}`;
-    if (DOM.allDeviceCount) DOM.allDeviceCount.textContent = `${count} device${count !== 1 ? 's' : ''}`;
-  }
-
-  function _generateId() {
-    return `dev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   }
 
   function _escapeHTML(str) {
@@ -723,7 +641,7 @@ const DeviceRegistry = (() => {
 
 /* =================================================================
    7. TOAST NOTIFICATIONS
-   Queue-based toast system with auto-dismiss and close button.
+   Displays temporary warning, info, and success messages.
 ================================================================= */
 const Toast = (() => {
   const ICONS = {
@@ -749,12 +667,9 @@ const Toast = (() => {
       <button class="toast__close" aria-label="Dismiss notification" tabindex="0">×</button>
     `;
 
-    /* Close button */
     toast.querySelector('.toast__close').addEventListener('click', () => dismiss(toast));
-
     DOM.toastContainer.appendChild(toast);
 
-    /* Auto-dismiss */
     const timer = setTimeout(() => dismiss(toast), CONFIG.toastDuration);
     toast._dismissTimer = timer;
   }
@@ -765,7 +680,6 @@ const Toast = (() => {
     clearTimeout(toast._dismissTimer);
     toast.classList.add('dismissing');
     toast.addEventListener('animationend', () => toast.remove(), { once: true });
-    /* Fallback if animation doesn't fire */
     setTimeout(() => { if (toast.parentNode) toast.remove(); }, 400);
   }
 
@@ -773,55 +687,10 @@ const Toast = (() => {
 })();
 
 /* =================================================================
-   8. ACTIVITY LOG
-   Stores and renders activity log entries.
-================================================================= */
-const Log = (() => {
-
-  function add(message, level = 'info') {
-    const now = new Date();
-    const time = now.toLocaleTimeString('en-US', { hour12: false });
-
-    const item = document.createElement('li');
-    item.className = `log-entry log-entry--${level}`;
-    item.innerHTML = `
-      <span class="log-time" aria-label="Time: ${time}">${time}</span>
-      <span class="log-msg">${_escapeHTML(message)}</span>
-    `;
-
-    DOM.logList.appendChild(item);
-
-    /* Prune old entries */
-    const entries = DOM.logList.querySelectorAll('.log-entry');
-    if (entries.length > CONFIG.maxLogEntries) {
-      entries[0].remove();
-    }
-
-    /* Auto-scroll log panel */
-    const panel = DOM.logList.closest('.log-panel');
-    if (panel) panel.scrollTop = panel.scrollHeight;
-  }
-
-  function clear() {
-    DOM.logList.innerHTML = '';
-    add('Logs cleared.', 'info');
-  }
-
-  function _escapeHTML(str) {
-    const d = document.createElement('div');
-    d.textContent = str;
-    return d.innerHTML;
-  }
-
-  return { add, clear };
-})();
-
-/* =================================================================
-   9. QUICK STATS UPDATER
-   Updates the quick-stats sidebar panel.
+   8. QUICK STATS UPDATER
+   Updates connection metadata panel on the page.
 ================================================================= */
 const QuickStats = (() => {
-
   function updateConnStatus(state) {
     const labels = {
       connecting:   'Connecting',
@@ -832,31 +701,16 @@ const QuickStats = (() => {
     DOM.quickConnStatus.textContent = labels[state] || state;
     DOM.quickConnStatus.className = `stats-list__val status-chip ${state}`;
   }
-
-  function updateState(state) {
-    DOM.quickState.textContent = state;
-  }
-
-  function updateVolume(vol) {
-    DOM.quickVolume.textContent = `${vol}%`;
-  }
-
-  function updateFile(name) {
-    DOM.quickFile.textContent = name || '—';
-  }
-
-  return { updateConnStatus, updateState, updateVolume, updateFile };
+  return { updateConnStatus };
 })();
 
 /* =================================================================
-   10. SETTINGS MANAGER
-   Load/save settings from localStorage, apply on startup.
+   9. SETTINGS MANAGER
+   Handles loading and saving of preferences.
 ================================================================= */
 const Settings = (() => {
   const DEFAULTS = {
     wsAddress:  'http://localhost:5000',
-    volume:     80,
-    buffer:     500,
     syncDelay:  0,
     theme:      'dark',
   };
@@ -897,33 +751,26 @@ const Settings = (() => {
     /* Theme */
     _applyTheme(settings.theme || 'dark');
 
-    /* Volume */
-    const vol = parseInt(settings.volume, 10) || 80;
-    AudioEngine.setVolume(vol);
-    DOM.settingsVolume.value = vol;
-    DOM.settingsVolumeVal.textContent = vol;
-
     /* WebSocket address */
     if (settings.wsAddress) {
       DOM.settingsWsAddress.value = settings.wsAddress;
     }
 
-    /* Buffer & sync delay */
-    if (settings.buffer !== undefined)    DOM.settingsBuffer.value    = settings.buffer;
-    if (settings.syncDelay !== undefined) DOM.settingsSyncDelay.value = settings.syncDelay;
+    /* Sync delay */
+    if (settings.syncDelay !== undefined) {
+      DOM.settingsSyncDelay.value = settings.syncDelay;
+    }
   }
 
   function _applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
     const isDark = theme === 'dark';
     DOM.toggleDarkMode.setAttribute('aria-checked', String(isDark));
-    Log.add(`Theme set to ${theme} mode.`, 'info');
   }
 
   function reset() {
     localStorage.removeItem(CONFIG.storageKey);
     apply(DEFAULTS);
-    Log.add('Settings reset to defaults.', 'info');
     Toast.show('Settings Reset', 'All settings restored to defaults.', 'info');
   }
 
@@ -931,92 +778,8 @@ const Settings = (() => {
 })();
 
 /* =================================================================
-   11. PAGE ROUTER
-   Controls which page section is visible.
-================================================================= */
-const Router = (() => {
-  const PAGE_TITLES = {
-    home:     'Home',
-    devices:  'Devices',
-    logs:     'Activity Logs',
-    settings: 'Settings',
-    about:    'About',
-  };
-
-  /** Navigate to a named page */
-  function goTo(pageId) {
-    if (STATE.activePage === pageId) return;
-    STATE.activePage = pageId;
-
-    /* Show/hide page sections */
-    DOM.pages.forEach(page => {
-      const isActive = page.id === `page-${pageId}`;
-      page.hidden = !isActive;
-      page.classList.toggle('active', isActive);
-    });
-
-    /* Update nav link active state */
-    DOM.navLinks.forEach(link => {
-      const isActive = link.dataset.page === pageId;
-      link.classList.toggle('active', isActive);
-      link.setAttribute('aria-current', isActive ? 'page' : 'false');
-    });
-
-    /* Update page title */
-    DOM.pageTitle.textContent = PAGE_TITLES[pageId] || pageId;
-
-    /* Close mobile sidebar after navigation */
-    Sidebar.closeMobile();
-
-    Log.add(`Navigated to ${PAGE_TITLES[pageId] || pageId}.`, 'info');
-  }
-
-  return { goTo };
-})();
-
-/* =================================================================
-   12. SIDEBAR CONTROLLER
-   Handles desktop collapse + mobile open/close.
-================================================================= */
-const Sidebar = (() => {
-
-  function toggle() {
-    STATE.sidebarCollapsed = !STATE.sidebarCollapsed;
-    DOM.sidebar.classList.toggle('collapsed', STATE.sidebarCollapsed);
-    DOM.sidebarToggle.setAttribute('aria-expanded', String(!STATE.sidebarCollapsed));
-    DOM.sidebarToggle.setAttribute('aria-label', STATE.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
-  }
-
-  function openMobile() {
-    STATE.mobileSidebarOpen = true;
-    DOM.sidebar.classList.add('mobile-open');
-    DOM.sidebarOverlay.classList.add('visible');
-    DOM.sidebarOverlay.removeAttribute('aria-hidden');
-    DOM.mobileSidebarToggle.setAttribute('aria-expanded', 'true');
-  }
-
-  function closeMobile() {
-    STATE.mobileSidebarOpen = false;
-    DOM.sidebar.classList.remove('mobile-open');
-    DOM.sidebarOverlay.classList.remove('visible');
-    DOM.sidebarOverlay.setAttribute('aria-hidden', 'true');
-    DOM.mobileSidebarToggle.setAttribute('aria-expanded', 'false');
-  }
-
-  function toggleMobile() {
-    if (STATE.mobileSidebarOpen) {
-      closeMobile();
-    } else {
-      openMobile();
-    }
-  }
-
-  return { toggle, openMobile, closeMobile, toggleMobile };
-})();
-
-/* =================================================================
-   13. PROGRESS BAR — Seek interaction
-   Mouse and touch drag on the progress track.
+   10. PROGRESS BAR — Seek interaction
+   Handles scrubbing of player timeline.
 ================================================================= */
 const ProgressBar = (() => {
   let isDragging = false;
@@ -1037,7 +800,6 @@ const ProgressBar = (() => {
     if (!isDragging) return;
     event.preventDefault();
     const frac = _getFraction(event);
-    /* Update visuals immediately for smooth dragging */
     const pct = frac * 100;
     DOM.progressFill.style.width = `${pct}%`;
     DOM.progressThumb.style.left = `${pct}%`;
@@ -1048,7 +810,6 @@ const ProgressBar = (() => {
     isDragging = false;
   }
 
-  /* Keyboard seek (arrow keys on progress track) */
   function _onKey(event) {
     const step = event.shiftKey ? 0.1 : 0.02;
     if (event.key === 'ArrowRight') AudioEngine.seekTo(Math.min(1, _getCurrentFraction() + step));
@@ -1073,22 +834,17 @@ const ProgressBar = (() => {
 })();
 
 /* =================================================================
-   14. KEYBOARD SHORTCUTS
-   Global keyboard accessibility layer.
+   11. KEYBOARD SHORTCUTS
 ================================================================= */
 const Keyboard = (() => {
-
   const SHORTCUTS = {
-    ' ':         () => AudioEngine.togglePlayPause(),   // Space = Play/Pause
-    'm':         () => AudioEngine.toggleMute(),         // M = Mute
-    'r':         () => WSManager.reconnect(),            // R = Reconnect
-    'ArrowUp':   () => AudioEngine.setVolume(Math.min(100, STATE.volume + 5)),
-    'ArrowDown': () => AudioEngine.setVolume(Math.max(0,   STATE.volume - 5)),
+    ' ':         () => AudioEngine.togglePlayPause(),
+    'm':         () => AudioEngine.toggleMute(),
+    'r':         () => WSManager.reconnect(),
   };
 
   function init() {
     document.addEventListener('keydown', event => {
-      /* Skip if focus is inside an input/textarea/select */
       const tag = document.activeElement?.tagName?.toLowerCase();
       if (['input', 'textarea', 'select', 'button'].includes(tag)) return;
 
@@ -1104,60 +860,45 @@ const Keyboard = (() => {
 })();
 
 /* =================================================================
-   15. SETTINGS PAGE — Event Handlers
+   12. SETTINGS PAGE — Form submission
 ================================================================= */
 const SettingsPage = (() => {
-
   function init() {
-    /* Dark mode toggle */
+    /* Dark mode toggle click */
     DOM.toggleDarkMode.addEventListener('click', () => {
       const isDark = DOM.toggleDarkMode.getAttribute('aria-checked') === 'true';
       const newTheme = isDark ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', newTheme);
       DOM.toggleDarkMode.setAttribute('aria-checked', String(!isDark));
-      Log.add(`Theme toggled to ${newTheme} mode.`, 'info');
     });
 
-    /* Settings volume slider — live preview */
-    DOM.settingsVolume.addEventListener('input', () => {
-      const val = parseInt(DOM.settingsVolume.value, 10);
-      DOM.settingsVolumeVal.textContent = val;
-    });
-
-    /* Save settings */
+    /* Save form submission */
     DOM.settingsForm.addEventListener('submit', event => {
       event.preventDefault();
       _save();
     });
 
-    /* Reset settings */
+    /* Reset defaults */
     DOM.btnResetSettings.addEventListener('click', () => Settings.reset());
   }
 
   function _save() {
     const settings = {
       wsAddress:  DOM.settingsWsAddress.value.trim() || CONFIG.wsAddress,
-      volume:     parseInt(DOM.settingsVolume.value, 10),
-      buffer:     parseInt(DOM.settingsBuffer.value, 10),
-      syncDelay:  parseInt(DOM.settingsSyncDelay.value, 10),
+      syncDelay:  parseInt(DOM.settingsSyncDelay.value, 10) || 0,
       theme:      document.documentElement.getAttribute('data-theme') || 'dark',
     };
 
-    /* Validate WebSocket URL */
-    if (!/^wss?:\/\/.+/.test(settings.wsAddress)) {
-      Toast.show('Invalid URL', 'WebSocket address must start with ws:// or wss://', 'error');
+    if (!/^(wss?|https?):\/\/.+/.test(settings.wsAddress)) {
+      Toast.show('Invalid URL', 'Address must start with http://, https://, ws:// or wss://', 'error');
       DOM.settingsWsAddress.focus();
       return;
     }
 
     Settings.save(settings);
-    AudioEngine.setVolume(settings.volume);
-    Toast.show('Settings Saved', 'Your settings have been saved.', 'success');
-    Log.add('Settings saved.', 'success');
+    Toast.show('Settings Saved', 'Configuration saved.', 'success');
 
-    /* If WS address changed, reconnect */
     if (settings.wsAddress !== STATE.socket?.url) {
-      Log.add('WebSocket address changed — reconnecting…', 'info');
       WSManager.reconnect();
     }
   }
@@ -1166,66 +907,21 @@ const SettingsPage = (() => {
 })();
 
 /* =================================================================
-   16. DEMO / MOCK DATA
-   Injects sample devices for demo purposes when server is not
-   reachable. Remove or comment out in production.
-================================================================= */
-const Demo = (() => {
-  const SAMPLE_DEVICES = [
-    { id: 'demo_1', name: "Ranjith's Phone",    os: 'Android 14', latency: '12 ms', status: 'connected',   connectedAt: '—' },
-    { id: 'demo_2', name: 'iPad Pro',           os: 'iOS 17',     latency: '8 ms',  status: 'connected',   connectedAt: '—' },
-    { id: 'demo_3', name: 'Living Room Laptop', os: 'Windows 11', latency: '25 ms', status: 'disconnected',connectedAt: '—' },
-  ];
-
-  function load() {
-    /* Only inject demo devices if no real server is reachable after 3 seconds */
-    setTimeout(() => {
-      if (STATE.connState !== 'connected') {
-        SAMPLE_DEVICES.forEach(d => DeviceRegistry.addDevice(d));
-        Log.add('Demo mode: sample devices loaded.', 'warning');
-        Toast.show('Demo Mode', 'No server connection. Showing demo devices.', 'warning');
-      }
-    }, 3000);
-  }
-
-  return { load };
-})();
-
-/* =================================================================
-   17. EVENT BINDINGS
-   Wire all DOM events to their handlers.
+   13. EVENT BINDINGS
 ================================================================= */
 function bindEvents() {
-
-  /* ---- Sidebar ---- */
-  DOM.sidebarToggle.addEventListener('click', () => Sidebar.toggle());
-  DOM.mobileSidebarToggle.addEventListener('click', () => Sidebar.toggleMobile());
-  DOM.sidebarOverlay.addEventListener('click', () => Sidebar.closeMobile());
-
-  /* ---- Navigation ---- */
-  DOM.navLinks.forEach(link => {
-    link.addEventListener('click', () => {
-      const pageId = link.dataset.page;
-      if (pageId) Router.goTo(pageId);
-    });
-  });
-
-  /* ---- Player Controls ---- */
+  /* Controls */
   DOM.btnPlayPause.addEventListener('click', () => AudioEngine.togglePlayPause());
-  DOM.btnPause.addEventListener('click',     () => AudioEngine.pause());
   DOM.btnStop.addEventListener('click',      () => AudioEngine.stop());
   DOM.btnReconnect.addEventListener('click', () => WSManager.reconnect());
   DOM.btnMute.addEventListener('click',      () => AudioEngine.toggleMute());
 
-  /* ---- Volume Slider ---- */
+  /* Volume Slider */
   DOM.volumeSlider.addEventListener('input', event => {
     AudioEngine.setVolume(parseInt(event.target.value, 10));
   });
 
-  /* ---- Log clear ---- */
-  DOM.btnClearLogs.addEventListener('click', () => Log.clear());
-
-  /* ---- Button ripple effect (any .ctrl-btn or .btn-primary) ---- */
+  /* Ripple click effect */
   document.addEventListener('click', event => {
     const btn = event.target.closest('.ctrl-btn, .btn-primary');
     if (!btn) return;
@@ -1252,11 +948,6 @@ function bindEvents() {
   });
 }
 
-/* =================================================================
-   18. RIPPLE KEYFRAME INJECTION
-   Injects the ripple @keyframes into the document dynamically so
-   we don't need inline style dependencies.
-================================================================= */
 function injectRippleStyle() {
   const style = document.createElement('style');
   style.textContent = `
@@ -1268,100 +959,26 @@ function injectRippleStyle() {
 }
 
 /* =================================================================
-   19. INITIALIZER
-   Entry point — runs once the DOM is ready.
+   14. INITIALIZER
 ================================================================= */
 function init() {
-  /* Inject dynamic styles */
   injectRippleStyle();
 
-  /* Load and apply persisted settings */
   const settings = Settings.load();
   Settings.apply(settings);
 
-  /* Initialize subsystems */
   ProgressBar.init();
   Keyboard.init();
   SettingsPage.init();
-
-  /* Bind all event listeners */
   bindEvents();
 
-  /* Set initial quick stats */
-  QuickStats.updateFile('sample.wav');
-  QuickStats.updateVolume(settings.volume || 80);
+  AudioEngine.setFile('sample.wav');
 
-  /* Start WebSocket connection */
   WSManager.connect();
-
-  /* Load demo devices (if server unreachable) */
-  // Demo.load();
-
-  /* Log startup */
-  Log.add('SyncSpeaker initialized. Connecting to server…', 'info');
-
-  /* Navigate to home page */
-  Router.goTo('home');
 }
 
-/* =================================================================
-   20. DOM READY — Bootstrap
-================================================================= */
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);
 } else {
   init();
 }
-
-/* =================================================================
-   21. FUTURE EXTENSION HOOKS
-   Exported to window for later integration of:
-   Bluetooth, WiFi Direct, WebRTC, Waveform, Equalizer, etc.
-================================================================= */
-window.SyncSpeaker = {
-  /** Core modules */
-  AudioEngine,
-  WSManager,
-  DeviceRegistry,
-  Toast,
-  Log,
-  Settings,
-  Router,
-  Sidebar,
-  QuickStats,
-
-  /** State */
-  STATE,
-  CONFIG,
-
-  /**
-   * Future: Register a new connection transport.
-   * Called by Bluetooth / WiFi Direct modules when added.
-   * @param {string} name - Transport name (e.g. 'bluetooth')
-   * @param {object} transport - Object with { connect(), send(), disconnect() }
-   */
-  registerTransport(name, transport) {
-    this._transports = this._transports || {};
-    this._transports[name] = transport;
-    Log.add(`Transport registered: ${name}`, 'info');
-  },
-
-  /**
-   * Future: Register a new visualizer (waveform, equalizer, etc.)
-   * @param {string} name
-   * @param {object} visualizer - Object with { init(container), update(audioData) }
-   */
-  registerVisualizer(name, visualizer) {
-    this._visualizers = this._visualizers || {};
-    this._visualizers[name] = visualizer;
-    Log.add(`Visualizer registered: ${name}`, 'info');
-
-    /* Mount into placeholder if exists */
-    const placeholder = document.querySelector(`[data-feature="${name}"]`);
-    if (placeholder) {
-      placeholder.parentElement.style.display = 'block';
-      placeholder.style.height = 'auto';
-      visualizer.init(placeholder);
-    }
-  },
-};
