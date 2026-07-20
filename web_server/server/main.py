@@ -11,7 +11,14 @@ if __name__ == "__main__":
     print("Web dashboard: http://localhost:5000")
     print("="*50 + "\n")
 
-    input("Press ENTER to trigger and play audio on all connected devices...\n")
+    try:
+        input("Press ENTER to trigger and play audio on all connected devices...\n")
+    except (EOFError, KeyboardInterrupt):
+        print("Non-interactive mode. Server will remain running. Press Ctrl+C in terminal to stop.")
+        # If run non-interactively, wait forever so the server stays active
+        import time
+        while True:
+            time.sleep(1)
 
     print("Playing local audio...")
     try:
