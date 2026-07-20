@@ -361,6 +361,14 @@ const WSManager = (() => {
     }
 
     let address = Settings.get('wsAddress') || CONFIG.wsAddress;
+    
+    // Automatically use the page's served origin if loaded via HTTP on a local network/localhost
+    if (window.location.protocol.startsWith('http') && 
+        !window.location.hostname.includes('vercel.app') &&
+        window.location.port) {
+      address = window.location.origin;
+    }
+
     // Normalize address protocol to HTTP/HTTPS for Socket.IO
     address = address.replace(/^ws/, 'http');
 
@@ -857,7 +865,13 @@ const Settings = (() => {
   function load() {
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
-      return raw ? { ...DEFAULTS, ...JSON.parse(raw) } : { ...DEFAULTS };
+      let parsed = raw ? { ...DEFAULTS, ...JSON.parse(raw) } : { ...DEFAULTS };
+      // Auto-migrate old port 8765 settings
+      if (parsed.wsAddress && parsed.wsAddress.includes('8765')) {
+        parsed.wsAddress = DEFAULTS.wsAddress;
+        save(parsed);
+      }
+      return parsed;
     } catch {
       return { ...DEFAULTS };
     }
