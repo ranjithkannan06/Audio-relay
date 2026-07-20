@@ -15,7 +15,7 @@
 ================================================================= */
 const CONFIG = {
   /** Default WebSocket server address */
-  wsAddress: 'ws://localhost:8765',
+  wsAddress: 'http://localhost:5000',
 
   /** Audio file served from the web/ directory */
   audioFile: 'audio/sample.wav',
@@ -349,43 +349,90 @@ const AudioEngine = (() => {
 })();
 
 /* =================================================================
-   5. WEBSOCKET MANAGER
-   Handles connection lifecycle with exponential back-off reconnect.
+   5. SOCKET.IO MANAGER
+   Handles connection lifecycle with Socket.IO protocol.
 ================================================================= */
 const WSManager = (() => {
 
-  /** Open a new WebSocket connection to the configured address */
+  /** Open a Socket.IO connection to the configured address */
   function connect() {
-    if (STATE.socket &&
-        (STATE.socket.readyState === WebSocket.CONNECTING ||
-         STATE.socket.readyState === WebSocket.OPEN)) {
-      return; // Already connected or connecting
+    if (STATE.socket && STATE.socket.connected) {
+      return; // Already connected
     }
 
-    const address = Settings.get('wsAddress') || CONFIG.wsAddress;
-    Log.add(`Connecting to ${address}…`, 'info');
+    let address = Settings.get('wsAddress') || CONFIG.wsAddress;
+    // Normalize address protocol to HTTP/HTTPS for Socket.IO
+    address = address.replace(/^ws/, 'http');
+
+    Log.add(`Connecting to server at ${address}…`, 'info');
     _setConnState('connecting');
 
     try {
-      STATE.socket = new WebSocket(address);
+      STATE.socket = io(address, {
+        reconnection: false, // We handle reconnection logic manually with exponential back-off
+        timeout: 5000
+      });
     } catch (err) {
-      Log.add(`WebSocket error: ${err.message}`, 'error');
+      Log.add(`Connection error: ${err.message}`, 'error');
       _scheduleReconnect();
       return;
     }
 
-    STATE.socket.onopen = _onOpen;
-    STATE.socket.onclose = _onClose;
-    STATE.socket.onerror = _onError;
-    STATE.socket.onmessage = _onMessage;
+    STATE.socket.on('connect', _onOpen);
+    STATE.socket.on('disconnect', _onClose);
+    STATE.socket.on('connect_error', _onError);
+    
+    /* Events emitted by the server */
+    STATE.socket.on('play', (data) => {
+      if (data && data.file) AudioEngine.setFile(data.file);
+      AudioEngine.play();
+    });
+    
+    STATE.socket.on('pause', () => {
+      AudioEngine.pause();
+    });
+    
+    STATE.socket.on('stop', () => {
+      AudioEngine.stop();
+    });
+    
+    STATE.socket.on('volume', (data) => {
+      if (data && typeof data.value === 'number') {
+        AudioEngine.setVolume(data.value);
+      }
+    });
+
+    STATE.socket.on('device_connected', (data) => {
+      if (data && data.device) {
+        DeviceRegistry.addDevice(data.device);
+      }
+    });
+
+    STATE.socket.on('device_disconnected', (data) => {
+      if (data && data.device_id) {
+        DeviceRegistry.removeDevice(data.device_id);
+      }
+    });
+
+    STATE.socket.on('device_list', (data) => {
+      if (data && data.devices) {
+        data.devices.forEach(d => DeviceRegistry.addDevice(d));
+      }
+    });
+
+    STATE.socket.on('pong_latency', () => {
+      _handlePong();
+    });
   }
 
   /** Disconnect gracefully — disables auto-reconnect */
   function disconnect() {
     _clearReconnectTimer();
     if (STATE.socket) {
-      STATE.socket.onclose = null; // Prevent triggering reconnect
-      STATE.socket.close();
+      STATE.socket.off('connect');
+      STATE.socket.off('disconnect');
+      STATE.socket.off('connect_error');
+      STATE.socket.disconnect();
       STATE.socket = null;
     }
     _setConnState('disconnected');
@@ -399,10 +446,10 @@ const WSManager = (() => {
     connect();
   }
 
-  /** Send a JSON message to the server */
+  /** Send a message to the server */
   function send(payload) {
-    if (STATE.socket && STATE.socket.readyState === WebSocket.OPEN) {
-      STATE.socket.send(JSON.stringify(payload));
+    if (STATE.socket && STATE.socket.connected) {
+      STATE.socket.emit('message', payload);
     } else {
       Log.add('Cannot send message — not connected.', 'warning');
     }
@@ -413,64 +460,21 @@ const WSManager = (() => {
   function _onOpen() {
     Log.add('Connected to server.', 'success');
     _setConnState('connected');
-    Toast.show('Connected', 'WebSocket connection established.', 'success');
+    Toast.show('Connected', 'Socket.IO connection established.', 'success');
     STATE.reconnectDelay = CONFIG.reconnect.initialDelay;
     _startPing();
     _extractIPFromURL();
   }
 
-  function _onClose(event) {
-    Log.add(`Disconnected (code ${event.code}).`, 'warning');
+  function _onClose(reason) {
+    Log.add(`Disconnected (reason: ${reason}).`, 'warning');
     _setConnState('disconnected');
     _stopPing();
     _scheduleReconnect();
   }
 
-  function _onError() {
-    Log.add('WebSocket error occurred.', 'error');
-  }
-
-  function _onMessage(event) {
-    let msg;
-    try {
-      msg = JSON.parse(event.data);
-    } catch {
-      Log.add(`Received non-JSON message: ${event.data}`, 'warning');
-      return;
-    }
-
-    Log.add(`Message received: ${JSON.stringify(msg)}`, 'info');
-
-    /* Handle known commands */
-    switch (msg.command) {
-      case 'play':
-        if (msg.file) AudioEngine.setFile(msg.file);
-        AudioEngine.play();
-        break;
-      case 'pause':
-        AudioEngine.pause();
-        break;
-      case 'stop':
-        AudioEngine.stop();
-        break;
-      case 'volume':
-        if (typeof msg.value === 'number') AudioEngine.setVolume(msg.value);
-        break;
-      case 'device_connected':
-        DeviceRegistry.addDevice(msg.device);
-        break;
-      case 'device_disconnected':
-        DeviceRegistry.removeDevice(msg.device_id);
-        break;
-      case 'device_update':
-        DeviceRegistry.updateDevice(msg.device);
-        break;
-      case 'pong':
-        _handlePong();
-        break;
-      default:
-        Log.add(`Unknown command: ${msg.command}`, 'warning');
-    }
+  function _onError(err) {
+    Log.add(`Connection error: ${err.message || err}`, 'error');
   }
 
   function _setConnState(state) {
@@ -521,7 +525,9 @@ const WSManager = (() => {
   function _startPing() {
     STATE.pingInterval = setInterval(() => {
       STATE.pingSentAt = Date.now();
-      send({ command: 'ping' });
+      if (STATE.socket && STATE.socket.connected) {
+        STATE.socket.emit('ping_latency');
+      }
     }, 10000); // every 10 seconds
   }
 
@@ -547,7 +553,7 @@ const WSManager = (() => {
       const ip = url.hostname;
       DOM.currentIp.textContent = ip;
       DOM.quickServerIp.textContent = ip;
-      DOM.quickPort.textContent = url.port || '8765';
+      DOM.quickPort.textContent = url.port || '5000';
     } catch {
       DOM.currentIp.textContent = '—';
     }
@@ -1275,7 +1281,7 @@ function init() {
   WSManager.connect();
 
   /* Load demo devices (if server unreachable) */
-  Demo.load();
+  // Demo.load();
 
   /* Log startup */
   Log.add('SyncSpeaker initialized. Connecting to server…', 'info');
