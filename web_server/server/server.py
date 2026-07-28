@@ -2,7 +2,7 @@ from flask import Flask, send_from_directory, request
 from flask_socketio import SocketIO, emit
 
 app = Flask(__name__, static_folder="../web")
-socketio = SocketIO(app, cors_allowed_origins="*")
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
 # In-memory device registry
 connected_devices = {}
