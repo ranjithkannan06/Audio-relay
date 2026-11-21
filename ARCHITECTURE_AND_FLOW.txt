@@ -1,0 +1,432 @@
+================================================================================
+  SYNCSPEAKER (a.relay) — ARCHITECTURE, TECHNICAL FLOW & FILE SPECIFICATION
+================================================================================
+
+1. EXECUTIVE OVERVIEW
+--------------------------------------------------------------------------------
+SyncSpeaker (a.relay) is a high-performance, real-time wireless audio streaming
+and synchronization platform. It turns any device with a modern web browser 
+(Android phones, iPhones, tablets, smart TVs, secondary laptops) into a low-latency 
+wireless speaker for your Windows PC without requiring users to install native 
+mobile apps.
+
+The platform provides two primary operational modes:
+  1. Live System Audio Streaming (AudioRelay mode):
+     Captures whatever sound is currently playing on the Windows PC (YouTube,
+     Spotify, VLC, video games, Zoom) directly from the Windows soundcard 
+     output buffer via WASAPI loopback, and broadcasts it in real-time to 
+     all connected devices over local Wi-Fi.
+  2. Multi-Device Synchronized Audio Player (Sync mode):
+     Synchronizes playback of audio files across all devices down to the
+     sub-millisecond level using an NTP-style clock synchronization protocol
+     and Web Audio API scheduled start times.
+
+
+================================================================================
+2. SYSTEM ARCHITECTURE DIAGRAM
+================================================================================
+
+                  +-----------------------------------------------+
+                  |             WINDOWS HOST MACHINE              |
+                  |                                               |
+                  |  [ Applications: YouTube, Spotify, Games ]    |
+                  |                        |                      |
+                  |                        v                      |
+                  |         [ Windows Audio Engine (WASAPI) ]     |
+                  |                        |                      |
+                  |   +--------------------+------------------+   |
+                  |   |                                       |   |
+                  |   v (Playback)                            v   |
+                  | [Physical Speakers / FxSound]    [WASAPI Loopback]
+                  |                                           |   |
+                  |                       (Audio Capture)     v   |
+                  |                      +------------------------+
+                  |                      | soundcard (Python)     |
+                  |                      +------------------------+
+                  |                                   |           |
+                  |                     Float32 Audio Chunks (2048 f)
+                  |                                   v           |
+                  |                      +------------------------+
+                  |                      | NumPy: PCM16 Converter |
+                  |                      +------------------------+
+                  |                                   |           |
+                  |                         Raw Binary PCM Bytes  |
+                  |                                   v           |
+                  |                      +------------------------+
+                  |                      | Broadcaster Queue (Q32)|
+                  |                      +------------------------+
+                  |                                   |           |
+                  |                      +------------------------+
+                  |                      | Flask-SocketIO Server  |
+                  |                      | (Port 5000 / 0.0.0.0)  |
+                  |                      +------------------------+
+                  +-----------------------------------+-----------+
+                                                      |
+                         Wi-Fi / Local Network (LAN)  | WebSocket Chunks
+                                                      v
+     +------------------------------------------------+------------------------+
+     |                                                                         |
+     v                                                                         v
++-------------------------------+                       +-------------------------------+
+|    MOBILE CLIENT (Phone)      |                       |    HOST CLIENT (Laptop)       |
+|                               |                       |                               |
+| [ Socket.IO WebSocket Client ]|                       | [ Socket.IO WebSocket Client ]|
+|               |               |                       |               |               |
+|               v               |                       |               v               |
+|   [ NTP Clock Sync Manager ]  |                       |   [ Host Echo Guard Engine ]  |
+|               |               |                       |      /                 \      |
+|               v               |                       |     v                   v     |
+| [ Jitter Buffer & Sequential ]|                       | [Mute WebAudio]     [Buffer]  |
+| [     Chunk Scheduler        ]|                       | (Zero Feedback)   (Extra Delay|
+|               |               |                       |                   + setSinkId)|
+|               v               |                       |                         |     |
+| [ Web Audio API: AudioContext]|                       |                         v     |
+|               |               |                       |               [Hardware Output|
+|               v               |                       |                Isolated Sink] |
+|    [ Phone Speaker / Aux ]    |                       +-------------------------------+
++-------------------------------+
+
+
+================================================================================
+3. CORE ARCHITECTURAL LAYERS & HOW IT WORKS
+================================================================================
+
+Layer 1: Windows Audio Ingestion (Loopback Capture)
+--------------------------------------------------
+- Library: `soundcard` with COM multithreaded apartment (`CoInitialize`).
+- Mechanism: WASAPI (Windows Audio Session API) loopback mode. Instead of
+  recording from a physical microphone input, loopback attaches to the output
+  endpoint of the default playback device (e.g., Realtek Speakers or FxSound).
+- Polling: The recorder captures chunks of 2048 audio frames at 48,000 Hz stereo
+  (each chunk represents ~42.66 milliseconds of sound).
+- Auto-Switching: If the active device goes silent for >2.5 seconds, the engine
+  scans all loopback endpoints on the machine to automatically migrate to
+  whichever device has active audio signal (peak > 0.002).
+
+Layer 2: Audio Normalization & Serialization
+-------------------------------------------
+- Conversion: Native WASAPI samples are 32-bit floating point numbers in the
+  range [-1.0, 1.0]. To reduce Wi-Fi bandwidth by 50% and avoid JSON serialization
+  overhead, samples are clipped to [-1.0, 1.0], multiplied by 32767, converted
+  to signed 16-bit integers (`int16`), and formatted into C-contiguous raw bytes.
+- Decoupled Pipeline: Capture occurs inside a dedicated background thread.
+  Chunks are pushed into a thread-safe `queue.Queue(maxsize=32)`. A secondary
+  broadcaster thread pulls from this queue and transmits to Socket.IO. If network
+  congestion occurs, the oldest frame is dropped immediately, ensuring the live
+  stream never stalls or falls behind reality.
+
+Layer 3: Network Transport (Flask-SocketIO & HTTP)
+--------------------------------------------------
+- Protocol: RFC 6455 WebSockets with WebSocket polling fallback.
+- Binary Delivery: Audio chunks are emitted directly as raw binary frames
+  (`socketio.emit('audio_chunk', chunk_bytes)`), eliminating base64 encoding bloat.
+- REST Endpoints:
+  * `GET /`: Serves the responsive single-page web dashboard.
+  * `GET /api/info`: Real-time system telemetry, connected devices, and IP addresses.
+  * `GET /api/audio_devices`: Enumerates all Windows loopback audio devices.
+  * `POST /api/select_device`: Switches host capture source on the fly.
+
+Layer 4: High-Precision NTP Clock Synchronization
+-------------------------------------------------
+- Problem: Different devices have unsynchronized system clocks and fluctuating
+  Wi-Fi transit latencies. Triggering sound without clock sync causes audible echo.
+- Solution: Microsecond NTP protocol implemented over WebSockets.
+  1. Client captures local high-resolution timestamp `T0 = performance.now()`.
+  2. Client transmits `{ client_t0: T0 }` to server via `ping_sync`.
+  3. Server records microsecond server timestamp `T_server = time.time() * 1000`
+     and echoes both timestamps back via `pong_sync`.
+  4. Client receives pong at local timestamp `T1 = performance.now()`.
+  5. Round-Trip Time (RTT) is computed: `RTT = T1 - T0`.
+  6. One-Way Network Latency is estimated: `latency = RTT / 2`.
+  7. Client-to-server clock offset is calculated:
+     `offset = T_server - (T0 + latency)`.
+  8. A rolling buffer of measurements is filtered using median calculation,
+     eliminating network jitter spikes and establishing clock accuracy within <2 ms.
+
+Layer 5: Client Web Audio Engine & Sequential Jitter Buffer
+----------------------------------------------------------
+- API: HTML5 Web Audio API (`AudioContext`).
+- Decoding: The incoming 16-bit PCM binary payload is parsed into an `Int16Array`,
+  normalized back into float32 channels (Left/Right), and copied into an `AudioBuffer`.
+- Sequential Scheduling:
+  Instead of playing chunks immediately upon receipt (which produces crackles
+  and robotic artifacts during Wi-Fi packet jitter), chunks are scheduled onto
+  `AudioContext.currentTime` with a target safety cushion (`targetCushion`):
+  * Ultra mode: 35 ms cushion (best for watching movies/YouTube).
+  * Balanced mode: 65 ms cushion (optimal for everyday listening).
+  * Stable mode: 120 ms cushion (best for congested or weak 2.4 GHz Wi-Fi).
+- Anti-Comb-Filtering Logic:
+  `startTime = Math.max(scheduledEndTime, now + targetCushion)`.
+  Each chunk is scheduled to begin playing at the exact sub-millisecond instant
+  the previous chunk finishes (`scheduledEndTime = startTime + duration`).
+  This guarantees zero overlap, zero phase cancellation, and zero artificial gaps.
+
+Layer 6: Host Echo Guard & Loopback Isolation Engine
+---------------------------------------------------
+- The Problem: When using the web client on the laptop where the server is
+  running, the browser plays the delayed buffered audio through the laptop
+  speakers. WASAPI loopback captures whatever is coming out of the laptop
+  speakers, capturing the delayed buffer back into the stream and creating an
+  infinite feedback loop (echo).
+- The Solution:
+  1. Host Client Identification: Server identifies localhost connections
+     (`127.0.0.1`, `localhost`, `::1`) and passes `is_host_client: true`.
+  2. Default Echo Guard Mode (Mute Web Audio):
+     The host laptop browser visualizes the live VU meter and status, but
+     mutes its Web Audio output node. The laptop plays audio natively from
+     Windows at 0 ms delay; phones receive the clean buffered stream.
+     The server never captures the buffer.
+  3. Laptop Gets Additional Buffer (Multi-Speaker Sync Mode):
+     If the user wants the laptop to also play with an additional buffer delay:
+     * User adjusts the "Additional Buffer Delay" slider (+0 ms to +500 ms).
+     * User routes browser output via `AudioContext.setSinkId()` to physical
+       speakers (e.g. Realtek) while server captures from virtual device (e.g. FxSound).
+     * The UI verifies device isolation (`Buffer Isolated`), preventing loopback echo.
+
+Layer 7: Ambient Adaptive Design Engine & Wallpaper Synchronization
+-------------------------------------------------------------------
+- Visual Identity: Black (#090909), Dark Surfaces (#141414), White (#FFFFFF),
+  Secondary White (#D0D0D0), Brand Red (#E50914), and Subtle Hairline Borders (#292929).
+- Ambient Modes (6 Modes):
+  1. Adaptive: Automatically detects Windows desktop wallpaper dominant colors
+     via `/api/wallpaper_theme` and responds to OS light/dark changes.
+  2. Dark Ambient: Deep #090909 pitch-black glass surfaces with subtle crimson backlights.
+  3. Light Ambient: High-clarity white (#FFFFFF / #F5F5F7) surfaces with black typography.
+  4. Crimson Ambient: Dark surfaces bathed in rich #E50914 red illumination & glowing borders.
+  5. Minimal: Pure matte surfaces with zero blur, glow, or animations for pure utility.
+  6. Custom: Allows real-time fine-tuning of accent intensity, blur, opacity, and glow.
+- Wallpaper Extraction:
+  * Windows Backend: `server.py` queries `SystemParametersInfoW(SPI_GETDESKWALLPAPER)`
+    and calculates dominant RGB, secondary RGB, and luminance using Pillow & NumPy.
+  * Web Client: In-memory HTML5 `<canvas>` allows drag & drop of any custom wallpaper.
+  * Contrast Guard: Wallpaper colors are used as atmospheric background glows and
+    secondary accents, while Red (#E50914) remains the recognizable primary brand anchor.
+- Audio-Reactive Illumination:
+  When audio is actively playing, the ambient backdrop mesh dynamically pulses in scale
+  and opacity with the music's live signal, creating an alive, responsive experience.
+
+
+=================================================================
+4. STEP-BY-STEP OPERATIONAL FLOW
+=================================================================
+
+FLOW A: LIVE LAPTOP AUDIO RELAY (AudioRelay Mode)
+------------------------------------------------
+1. Host launches application: `python main.py` or `python server.py`.
+2. Main script discovers local IP address (e.g. `192.168.1.100`), displays a
+   scannable terminal QR code, and boots the Flask-SocketIO server on port 5000.
+3. User opens `http://192.168.1.100:5000` on their phone browser.
+4. Phone connects via WebSocket and unlocks audio playback on first touch.
+5. User clicks "Stream Laptop Audio (Live)" on the phone or PC dashboard.
+6. Server initiates `_loopback_stream_worker()` thread:
+   - Probes and attaches to active loopback device (e.g. FxSound or Realtek).
+   - Starts capturing 2048-frame PCM chunks at 48 kHz.
+   - Enqueues chunks into the broadcaster queue.
+7. Broadcaster thread emits `audio_chunk` binary events to all connected clients.
+8. Phone receives chunks, decodes PCM16 into Web Audio buffers, and schedules them
+   sequentially onto the hardware timeline with the configured jitter cushion.
+9. Sound plays through the phone speaker in real-time with crystal-clear fidelity.
+
+FLOW B: SYNCHRONIZED FILE PLAYBACK (Precision Multi-Room Sync)
+-------------------------------------------------------------
+1. User clicks "Play" on a shared audio file (`sample.wav`).
+2. Server calculates a synchronized trigger time in the near future:
+   `targetServerTime = (currentTime + 0.300s) * 1000`.
+3. Server broadcasts `{ event: "play", file: "sample.wav", start_time: targetServerTime }`.
+4. All client devices compute their local clock offset via NTP:
+   `localTriggerTime = ctx.currentTime + ((targetServerTime - localWallTime) / 1000)`.
+5. Pre-buffered audio in RAM begins playing on every phone, tablet, and PC at the
+   exact same millisecond.
+
+FLOW C: AMBIENT ENVIRONMENT & WALLPAPER COLOR ADAPTATION
+--------------------------------------------------------
+1. When client loads in "Adaptive" mode (default), it requests `GET /api/wallpaper_theme`.
+2. Host server reads the Windows desktop background via `SystemParametersInfoW(SPI_GETDESKWALLPAPER)`.
+3. Pillow downsamples the image and NumPy quantizes dominant and secondary RGB hues.
+4. Client applies extracted hues to `--ambient-secondary-accent` and background mesh gradients.
+5. In "Custom" mode, the user can adjust real-time sliders for Accent Intensity (50-150%),
+   Transparency (20-100%), and Blur (0-30px).
+6. When sound streams, the ambient mesh pulses in harmony with the audio signal peak.
+
+
+================================================================================
+5. PROJECT FILE INVENTORY & PURPOSE OF EVERY FILE
+================================================================================
+
+Root Directory Files:
+---------------------
+1. `main.py`
+   - Purpose: Main interactive CLI launcher and user interface for the host PC.
+   - What it does:
+     * Detects host Wi-Fi/Ethernet IPv4 addresses.
+     * Generates an ASCII QR Code in the terminal so mobile phones can connect
+       instantly by pointing their camera.
+     * Provides an interactive command prompt (`help`, `play`, `pause`, `stop`,
+       `stream`, `devices`, `status`, `exit`).
+     * Launches the background server thread cleanly.
+
+2. `server.py`
+   - Purpose: Core backend streaming server and WebSocket hub.
+   - What it does:
+     * Implements Flask HTTP endpoints (`/`, `/api/info`, `/api/audio_devices`, etc.).
+     * Manages WebSocket events (`ping_sync`, `audio_chunk`, `select_audio_device`).
+     * Runs WASAPI loopback capture threads and handles auto-device switching.
+     * Enforces host echo guard detection to protect against loopback recursion.
+
+3. `player.py`
+   - Purpose: Host machine server-side local audio output engine.
+   - What it does:
+     * Uses `sounddevice` and `soundfile` to play local audio files directly through
+       the PC speakers during synchronized file playback mode.
+
+4. `requirements.txt`
+   - Purpose: Specifies all external Python library dependencies required by the
+     project along with version requirements.
+
+5. `README.md`
+   - Purpose: Comprehensive documentation and quick-start guide for users,
+     detailing installation, running instructions, and architecture.
+
+6. `test_syncspeaker.py`
+   - Purpose: Complete automated integration test suite.
+   - What it does:
+     * Boots a mock server instance on a test port.
+     * Verifies all HTTP REST endpoints return 200 OK.
+     * Connects two virtual clients (simulating a laptop and a phone).
+     * Tests NTP clock sync, synchronized scheduled play/pause/stop broadcasts.
+     * Validates live WASAPI audio chunk streaming and clean disconnection cleanup.
+
+7. `test_buffer_simulation.js`
+   - Purpose: Standalone Node.js unit test for the client jitter buffer algorithm.
+   - What it does:
+     * Simulates real-world Wi-Fi jitter patterns, packet bursts, and network stalls.
+     * Verifies that sequential scheduling prevents overlapping chunks and comb filtering.
+
+8. `syncspeaker_architecture.png`
+   - Purpose: Visual system architecture diagram illustrating the end-to-end
+     audio pipeline and hardware interaction.
+
+9. `.gitignore`
+   - Purpose: Prevents compiled Python bytecode (`__pycache__`), virtual environments,
+     OS metadata, and temporary cache files from cluttering version control.
+
+`audio/` Directory:
+-------------------
+10. `audio/sample.wav`
+    - Purpose: Reference high-quality uncompressed stereo audio file used for
+      synchronized multi-device playback verification and testing.
+
+`web/` Directory (Client Frontend Application):
+-----------------------------------------------
+11. `web/index.html`
+    - Purpose: Single-page application markup for the client web player.
+    - Components:
+      * Live status header with connection badges and telemetry.
+      * Host live stream toggle and loopback audio source selector dropdown.
+      * Live VU audio signal meter.
+      * Host Echo Guard & Additional Buffer Manager control card.
+      * Streaming latency buffer profile selectors (Ultra, Balanced, Stable).
+      * Audio player controls, seekbar, and connected device registry.
+
+12. `web/script.js`
+    - Purpose: Complete frontend engine written in modular modern JavaScript.
+    - Components:
+      * `AudioEngine`: High-precision Web Audio API pipeline, PCM16 decoder,
+        `setSinkId` output device router, and sequential chunk scheduler.
+      * `NTPClock`: High-resolution microsecond clock synchronization engine.
+      * `HostEchoGuard`: Controls host laptop playback modes (mute vs. additional buffer)
+        and checks for audio device collisions.
+      * `AudioSourceManager`: Syncs loopback capture devices with backend.
+      * `WSManager`: Socket.IO lifecycle manager with exponential backoff reconnect.
+      * `DeviceRegistry`: Real-time active device list and network telemetry UI.
+
+13. `web/style.css`
+    - Purpose: Production-grade styling system with glassmorphic aesthetic.
+    - Features:
+      * Dark theme with deep surfaces, cyan/purple/crimson accents.
+      * Responsive design for mobile screens, tablets, and desktop displays.
+      * Animated VU meter bars, pulsating live broadcast indicators, and sliders.
+
+14. `web/socket.io.min.js`
+    - Purpose: Vendor Socket.IO client library bundled locally so the application
+      works completely offline without needing an active internet connection.
+
+15. `web/manifest.json`
+    - Purpose: Progressive Web App (PWA) manifest enabling users to "Add to Home Screen"
+      on Android and iOS for a fullscreen standalone native app feel.
+
+16. `web/audio/sample.wav`
+    - Purpose: Copy of the reference audio file served directly to web clients.
+
+`cpp_relay/` Directory:
+-----------------------
+17. `cpp_relay/`
+    - Purpose: Standalone, ultra-low latency native C++20 alternative relay engine.
+    - Features:
+      * Implements direct Windows WASAPI Core Audio capture with MMCSS "Pro Audio"
+        thread priority.
+      * Lock-free Single-Producer Single-Consumer (SPSC) ring buffer.
+      * Sub-30 millisecond latency via dual Raw UDP + RFC 6455 WebSocket streaming.
+
+
+================================================================================
+6. REQUIRED LIBRARIES & DEPENDENCY BREAKDOWN
+================================================================================
+
+Python Libraries (`requirements.txt`):
+--------------------------------------
+1. `flask` (v2.0+)
+   - Role: Lightweight WSGI web framework.
+   - Purpose: Serves static web frontend assets (`index.html`, `script.js`, `style.css`),
+     handles REST API endpoints (`/api/info`, `/api/audio_devices`), and routes HTTP traffic.
+
+2. `flask-socketio` (v5.0+)
+   - Role: Real-time bidirectional WebSocket communication framework.
+   - Purpose: Enables full-duplex, low-latency streaming between server and multiple
+     client browsers. Transmits microsecond NTP timestamps and binary audio chunks.
+
+3. `simple-websocket` (v1.0+)
+   - Role: Fast, dependency-free native WebSocket server implementation for Python.
+   - Purpose: Provides the low-level RFC 6455 WebSocket transport engine for Flask-SocketIO.
+
+4. `soundcard` (v0.4.0+)
+   - Role: Cross-platform CFFI wrapper for Windows WASAPI audio subsystem.
+   - Purpose: Enables loopback recording of PC speaker output (`isloopback=True`),
+     capturing live game/music sound directly from the Windows audio mixer.
+
+5. `sounddevice` (v0.4.0+)
+   - Role: PortAudio wrapper for Python.
+   - Purpose: Used by `player.py` to output synchronized WAV audio files directly
+     through the host PC hardware soundcard.
+
+6. `soundfile` (v0.12.0+)
+   - Role: Audio file reader and writer based on libsndfile.
+   - Purpose: Reads and decodes WAV/FLAC audio files into NumPy arrays with exact
+     sample rates and channel counts.
+
+7. `numpy` (v1.20+)
+   - Role: High-performance vectorized numerical computation library.
+   - Purpose: Rapidly normalizes and converts 32-bit floating point audio data
+     into 16-bit signed PCM byte arrays on the audio capture hot-path without
+     Python interpreter overhead.
+
+8. `requests` (v2.28+)
+   - Role: Standard Python HTTP library.
+   - Purpose: Used in `test_syncspeaker.py` and diagnostic tools to verify server
+     endpoint responses and query telemetry.
+
+9. `qrcode` (v7.0+)
+   - Role: QR code image and terminal ASCII generator.
+   - Purpose: Renders a scannable QR code directly inside the command line when
+     `main.py` starts, allowing phone users to connect without manually typing IPs.
+
+Client-Side Technologies (Zero Install):
+----------------------------------------
+- Web Audio API (`AudioContext`, `AudioBuffer`, `GainNode`, `AudioBufferSourceNode`):
+  Native browser audio synthesis and scheduling standard.
+- Audio Output Devices API (`AudioContext.setSinkId`):
+  Supported in modern Chromium browsers to route Web Audio playback to specific hardware.
+- Screen Wake Lock API (`navigator.wakeLock`):
+  Prevents mobile phone screens from sleeping and throttling Wi-Fi during audio playback.
+- WebSocket API:
+  High-speed native browser protocol for receiving binary PCM audio packets.

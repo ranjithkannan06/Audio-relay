@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en" data-ambient-mode="adaptive">
+
+<head>
+  <!-- ============================================================
+       META & SEO
+  ============================================================ -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="SyncSpeaker — Ambient, adaptive and synchronized wireless audio streaming platform." />
+  <meta name="theme-color" content="#090909" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+  <title>SyncSpeaker — Ambient Audio Relay</title>
+
+  <!-- Web App Manifest -->
+  <link rel="manifest" href="manifest.json" />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Main Stylesheet -->
+  <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+
+  <!-- ============================================================
+       DYNAMIC AMBIENT ILLUMINATION BACKDROP
+  ============================================================ -->
+  <div class="ambient-backdrop" id="ambient-backdrop" aria-hidden="true">
+    <div class="ambient-mesh mesh-primary" id="ambient-mesh-1"></div>
+    <div class="ambient-mesh mesh-secondary" id="ambient-mesh-2"></div>
+    <div class="ambient-mesh mesh-pulse" id="ambient-mesh-pulse"></div>
+  </div>
+
+  <!-- Hidden canvas for client-side wallpaper color analysis -->
+  <canvas id="ambient-canvas" class="sr-only" width="64" height="64" aria-hidden="true"></canvas>
+
+  <!-- ============================================================
+       TOAST NOTIFICATION CONTAINER
+  ============================================================ -->
+  <div id="toast-container" class="toast-container" role="alert" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- ============================================================
+       AUDIO UNLOCK BANNER (Mobile Autoplay Permission)
+  ============================================================ -->
+  <div id="audio-unlock-banner" class="audio-unlock-banner hidden" role="dialog" aria-label="Enable Synchronized Audio">
+    <div class="audio-unlock-content">
+      <div class="audio-unlock-icon" aria-hidden="true">🔊</div>
+      <div class="audio-unlock-text">
+        <h4>Enable Synchronized Audio</h4>
+        <p>Tap anywhere to unlock high-fidelity synchronized sound.</p>
+      </div>
+    </div>
+    <button id="btn-unlock-audio" class="btn-unlock" type="button">Tap to Enable</button>
+  </div>
+
+  <!-- ============================================================
+       APP SHELL
+  ============================================================ -->
+  <div class="app-shell" id="app-shell">
+
+    <div class="main-wrapper">
+
+      <!-- ========================================================
+           TOP NAVIGATION BAR
+      ======================================================== -->
+      <header class="topnav" role="banner">
+
+        <!-- Logo Area (Black, White & Red Identity) -->
+        <div class="topnav__logo" aria-label="SyncSpeaker Dashboard">
+          <svg class="topnav__logo-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false">
+            <circle cx="16" cy="16" r="15" stroke="url(#logoGrad)" stroke-width="2"/>
+            <path d="M11 11.5L20 16L11 20.5V11.5Z" fill="url(#logoGrad)"/>
+            <path d="M22 12.5C23.5 13.8 23.5 18.2 22 19.5" stroke="url(#logoGrad)" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M24.5 10C27 12 27 20 24.5 22" stroke="url(#logoGrad)" stroke-width="1.8" stroke-linecap="round" opacity="0.6"/>
+            <defs>
+              <linearGradient id="logoGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#E50914"/>
+                <stop offset="1" stop-color="#8E060D"/>
+              </linearGradient>
+            </defs>
+          </svg>
+          <div class="topnav__brand-wrap">
+            <span class="topnav__logo-text">SyncSpeaker</span>
+            <span class="topnav__brand-sub">Ambient Relay</span>
+          </div>
+        </div>
+
+        <!-- Right Cluster: Ambient Trigger + Connection + Telemetry -->
+        <div class="topnav__meta" role="status" aria-label="Server connection and ambient settings">
+
+          <!-- Ambient Mode Trigger Pill -->
+          <button id="btn-ambient-trigger" class="ambient-trigger-pill" type="button" aria-label="Change Ambient Mode">
+            <span class="ambient-sparkle" aria-hidden="true">✦</span>
+            <span id="nav-ambient-mode-label" class="ambient-pill-label">Adaptive</span>
+          </button>
+
+          <!-- Connection Status Indicator -->
+          <div class="conn-indicator" id="conn-indicator" aria-live="polite">
+            <span class="conn-indicator__dot" id="conn-dot" aria-hidden="true"></span>
+            <span class="conn-indicator__label" id="conn-label">Connecting…</span>
+          </div>
+
+          <!-- Current Server IP -->
+          <div class="topnav__meta-item" title="Server IP Address">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class="meta-icon">
+              <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+              <path d="M2 12h20M12 2a15.3 15.3 0 010 20M12 2a15.3 15.3 0 000 20" stroke="currentColor" stroke-width="2"/>
+            </svg>
+            <span id="current-ip">---.---.---.---</span>
+          </div>
+
+          <!-- Device Count -->
+          <div class="topnav__meta-item" title="Connected devices">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class="meta-icon">
+              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="9" cy="7" r="4" stroke="currentColor" stroke-width="2"/>
+              <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <span id="device-count-display">0</span>
+            <span class="sr-only">devices connected</span>
+          </div>
+
+        </div>
+      </header>
+
+      <!-- ========================================================
+           SCROLLABLE PAGE CONTENT
+      ======================================================== -->
+      <main class="main-content" id="main-content">
+
+        <nav class="audio-nav" aria-label="Main navigation"><a href="#main-content">Player</a><a class="active" href="#audio-devices">Audio Devices</a></nav>
+
+        <section class="audio-devices-panel" id="audio-devices" aria-labelledby="audio-devices-title">
+          <div class="audio-devices-heading"><div><p class="eyebrow">WINDOWS OUTPUT ROUTING</p><h2 id="audio-devices-title">Audio Devices</h2><p>Choose real Windows playback endpoints. Bluetooth pairing and connection are managed by Windows.</p></div><div class="audio-actions"><button id="refresh-outputs">Refresh devices</button><button id="pair-bluetooth">Bluetooth settings</button></div></div>
+          <div class="audio-master"><label>Master <input id="master-volume" type="range" min="0" max="100" value="100"><span id="master-volume-value">100%</span></label><label><input id="master-mute" type="checkbox"> Mute all</label><label>Sync profile <select id="sync-profile"><option value="low-latency">Low Latency</option><option value="balanced" selected>Balanced</option><option value="stable">Stable</option><option value="custom">Custom</option></select></label><button id="select-all-outputs">Select all</button><button id="deselect-all-outputs">Deselect all</button></div>
+          <p class="audio-disclaimer">Windows shared-mode playback opens a separate stream per selected endpoint. Bluetooth devices have independent hardware buffering; physical synchronization and latency are not reported unless measurable. Pairing, connection, and disconnection remain under Windows control.</p>
+          <div id="audio-output-list" class="audio-output-list" aria-live="polite"><p>Loading Windows audio endpoints…</p></div>
+          <div class="audio-group-controls"><input id="output-group-name" maxlength="60" placeholder="Group name"><button id="save-output-group">Save selected as group</button><select id="output-group-select"><option value="">Choose saved group</option></select><button id="play-output-group">Play group</button></div>
+        </section>
+
+        <div class="home-layout">
+
+          <!-- ====================================================
+               LEFT COLUMN: PLAYER & BROADCAST CARD
+          ==================================================== -->
+          <div class="player-card glass-card" role="region" aria-label="Audio player and live streaming">
+
+            <!-- Glowing Album / Audio Artwork -->
+            <div class="player-card__art" aria-hidden="true">
+              <div class="art-rings">
+                <div class="art-ring art-ring--outer"></div>
+                <div class="art-ring art-ring--mid"></div>
+                <div class="art-ring art-ring--inner"></div>
+              </div>
+              <svg class="art-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <path d="M22 22L36 32L22 42V22Z" fill="url(#artGrad)"/>
+                <path d="M40 24C43 26.5 43 37.5 40 40" stroke="url(#artGrad)" stroke-width="3" stroke-linecap="round"/>
+                <path d="M44 20C49 24 49 40 44 44" stroke="url(#artGrad)" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+                <defs>
+                  <linearGradient id="artGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+                    <stop stop-color="#E50914"/>
+                    <stop offset="1" stop-color="#FFFFFF"/>
+                  </linearGradient>
+                </defs>
+              </svg>
+              <div class="pulse-ring pulse-ring--1" id="pulse-ring-1" aria-hidden="true"></div>
+              <div class="pulse-ring pulse-ring--2" id="pulse-ring-2" aria-hidden="true"></div>
+            </div>
+
+            <!-- Track Info & Controls -->
+            <div class="player-card__info">
+              <p class="player-card__now-playing">System Broadcast &amp; Playback</p>
+              <h2 class="player-card__filename" id="current-filename" title="sample.wav">sample.wav</h2>
+              <p class="player-card__duration" id="current-duration" aria-label="Duration: unknown">--:-- / --:--</p>
+              
+              <div>
+                <span class="audio-status-pill locked" id="audio-status-pill">🔇 Audio Locked (Tap Anywhere)</span>
+              </div>
+
+              <!-- Live Laptop Audio Streaming Button -->
+              <div class="stream-control-bar">
+                <button id="btn-toggle-stream" class="btn-live-stream" type="button" aria-label="Toggle live laptop audio streaming">
+                  <span class="live-pulse-dot" aria-hidden="true"></span>
+                  <span id="live-stream-label">🔴 Stream Laptop Audio (Live)</span>
+                </button>
+              </div>
+
+              <!-- Host Audio Source Selection -->
+              <div class="device-select-container">
+                <div class="device-select-row">
+                  <span class="device-select-icon" aria-hidden="true">🎛️</span>
+                  <label for="select-audio-device" class="sr-only">Host Audio Source</label>
+                  <select id="select-audio-device" class="device-select-input" aria-label="Host Audio Device">
+                    <option value="auto">⚡ Auto-Detect Host Sound</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Live VU Meter -->
+              <div class="audio-meter-box" id="audio-meter-box">
+                <div class="audio-meter-header">
+                  <span class="audio-meter-title">Host Audio Signal:</span>
+                  <span class="audio-meter-badge" id="audio-meter-value">Silent (0%)</span>
+                </div>
+                <div class="audio-meter-track" aria-hidden="true">
+                  <div class="audio-meter-bar" id="audio-meter-fill"></div>
+                </div>
+              </div>
+
+              <!-- Host Echo Guard & Buffer Manager -->
+              <div class="echo-guard-card" id="host-echo-guard-card">
+                <div class="echo-guard-header">
+                  <div class="echo-guard-title-group">
+                    <span class="echo-guard-icon" aria-hidden="true">🛡️</span>
+                    <span class="echo-guard-title">Laptop Echo Guard</span>
+                  </div>
+                  <span class="echo-guard-badge status-safe" id="echo-guard-status-badge">Server Protected</span>
+                </div>
+                
+                <p class="echo-guard-desc" id="echo-guard-desc">
+                  Mutes laptop browser playback so the server loopback capture never captures the buffer.
+                </p>
+
+                <div class="echo-guard-toggle-row" role="group" aria-label="Laptop Playback Mode">
+                  <button type="button" class="echo-mode-btn active" id="btn-echo-mute" data-mode="mute">
+                    <span class="btn-main-text">🔇 Mute Laptop Web Audio</span>
+                    <span class="btn-subtext">(Zero Echo &bull; Server Protected)</span>
+                  </button>
+                  <button type="button" class="echo-mode-btn" id="btn-echo-buffer" data-mode="buffer">
+                    <span class="btn-main-text">🔊 Laptop Gets Additional Buffer</span>
+                    <span class="btn-subtext">(Delayed Multi-Speaker Sync)</span>
+                  </button>
+                </div>
+
+                <!-- Additional Buffer Delay & Device Routing -->
+                <div class="additional-buffer-panel hidden" id="additional-buffer-panel">
+                  <div class="buffer-slider-header">
+                    <span class="buffer-slider-label">⚡ Laptop Additional Buffer Delay:</span>
+                    <span class="buffer-slider-val" id="buffer-delay-val">+100 ms</span>
+                  </div>
+                  <input type="range" id="buffer-delay-slider" class="buffer-range-input" min="0" max="500" step="10" value="100" />
+                  <div class="buffer-presets-row">
+                    <button type="button" class="buffer-preset-btn" data-delay="0">+0ms</button>
+                    <button type="button" class="buffer-preset-btn" data-delay="50">+50ms</button>
+                    <button type="button" class="buffer-preset-btn active" data-delay="100">+100ms</button>
+                    <button type="button" class="buffer-preset-btn" data-delay="200">+200ms</button>
+                    <button type="button" class="buffer-preset-btn" data-delay="350">+350ms</button>
+                  </div>
+
+                  <div class="output-device-group">
+                    <label for="select-output-device" class="output-device-label">🎧 Browser Audio Output (Device Separation):</label>
+                    <div class="device-select-row">
+                      <span class="device-select-icon" aria-hidden="true">🔊</span>
+                      <select id="select-output-device" class="device-select-input" aria-label="Laptop Audio Output Device">
+                        <option value="default">Default Audio Output</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="echo-isolation-notice" id="echo-isolation-notice">
+                    <span class="notice-icon">💡</span>
+                    <span class="notice-text" id="echo-isolation-text">
+                      <strong>How server avoids capturing buffer:</strong> Route laptop playback to a physical speaker (e.g. Realtek) while server captures from virtual device (e.g. FxSound), or use headphones.
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Streaming Latency & Jitter Buffer Mode -->
+              <div class="latency-control-box" id="latency-control-box">
+                <div class="latency-header">
+                  <span class="latency-title">⚡ Latency Buffer Profile:</span>
+                  <span class="latency-badge" id="latency-mode-badge">Balanced (65ms)</span>
+                </div>
+                <div class="latency-pill-group" id="latency-pill-group" role="radiogroup" aria-label="Audio Latency Mode">
+                  <button type="button" class="latency-pill" data-mode="ultra" title="Ultra-Low (35ms) - Minimal delay, best for video">Ultra (35ms)</button>
+                  <button type="button" class="latency-pill active" data-mode="balanced" title="Balanced (65ms) - Smooth audio, recommended">Balanced (65ms)</button>
+                  <button type="button" class="latency-pill" data-mode="stable" title="Stable (120ms) - Best for weak Wi-Fi">Stable (120ms)</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="player-progress" role="group" aria-label="Playback progress">
+              <span class="player-progress__time" id="current-time" aria-label="Current time">0:00</span>
+              <div class="progress-track" id="progress-track" role="slider"
+                aria-label="Seek audio"
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
+                tabindex="0">
+                <div class="progress-fill" id="progress-fill"></div>
+                <div class="progress-thumb" id="progress-thumb"></div>
+              </div>
+              <span class="player-progress__time" id="total-time" aria-label="Total time">0:00</span>
+            </div>
+
+            <!-- Playback Controls -->
+            <div class="player-controls" role="group" aria-label="Playback controls">
+
+              <!-- Reconnect -->
+              <button
+                class="ctrl-btn ctrl-btn--secondary"
+                id="btn-reconnect"
+                aria-label="Reconnect to server"
+                title="Reconnect"
+              >
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M23 4v6h-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M1 20v-6h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+
+              <!-- Stop -->
+              <button
+                class="ctrl-btn ctrl-btn--secondary"
+                id="btn-stop"
+                aria-label="Stop playback"
+                title="Stop"
+              >
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>
+                </svg>
+              </button>
+
+              <!-- Play / Pause (Primary Red Pill) -->
+              <button
+                class="ctrl-btn ctrl-btn--primary"
+                id="btn-play-pause"
+                aria-label="Play audio"
+                aria-pressed="false"
+                title="Play / Pause"
+              >
+                <svg class="icon-play" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M5 3L19 12L5 21V3Z" fill="currentColor"/>
+                </svg>
+                <svg class="icon-pause hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M6 4H10V20H6V4ZM14 4H18V20H14V4Z" fill="currentColor"/>
+                </svg>
+              </button>
+
+              <!-- Mute -->
+              <button
+                class="ctrl-btn ctrl-btn--secondary"
+                id="btn-mute"
+                aria-label="Mute audio"
+                aria-pressed="false"
+                title="Mute / Unmute"
+              >
+                <svg class="icon-vol" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
+                  <path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                <svg class="icon-mute hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
+                  <line x1="23" y1="9" x2="17" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                  <line x1="17" y1="9" x2="23" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+              </button>
+
+            </div>
+
+            <!-- Volume Slider -->
+            <div class="volume-control" role="group" aria-label="Volume control">
+              <svg class="volume-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor"/>
+              </svg>
+              <input
+                type="range"
+                id="volume-slider"
+                class="volume-slider"
+                min="0" max="100" value="80"
+                aria-label="Volume"
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow="80"
+              />
+              <span class="volume-value" id="volume-value" aria-live="polite">80%</span>
+            </div>
+
+          </div>
+
+          <!-- ====================================================
+               RIGHT COLUMN: AMBIENT DESIGN ENGINE & SYSTEM
+          ==================================================== -->
+          <div class="side-panel">
+
+            <!-- Dedicated Ambient Adaptive Design System Card -->
+            <section class="ambient-card glass-card" id="ambient-design-card" aria-label="Ambient Adaptive Design System">
+              <div class="ambient-card__header">
+                <div class="ambient-card__title-row">
+                  <span class="ambient-icon-sparkle">✦</span>
+                  <h3 class="ambient-card__title">Ambient Adaptive System</h3>
+                </div>
+                <span class="ambient-badge" id="ambient-active-badge">Adaptive Mode</span>
+              </div>
+              
+              <p class="ambient-card__desc">
+                Adapts background surfaces, subtle illumination, and contrast according to your visual environment, wallpaper, and preferences while preserving brand red.
+              </p>
+
+              <!-- 6 Ambient Modes Selector -->
+              <div class="ambient-modes-grid" role="radiogroup" aria-label="Ambient Visual Modes">
+                
+                <button type="button" class="ambient-mode-card active" data-mode="adaptive" title="Adapts automatically to wallpaper and OS theme">
+                  <span class="ambient-mode-icon">⚡</span>
+                  <span class="ambient-mode-name">Adaptive</span>
+                  <span class="ambient-mode-tag">Environment</span>
+                </button>
+
+                <button type="button" class="ambient-mode-card" data-mode="dark" title="Deep #090909 black surfaces with subtle crimson & silver lighting">
+                  <span class="ambient-mode-icon">🌑</span>
+                  <span class="ambient-mode-name">Dark Ambient</span>
+                  <span class="ambient-mode-tag">Pitch Black</span>
+                </button>
+
+                <button type="button" class="ambient-mode-card" data-mode="light" title="Clean white surfaces with black typography and red accents">
+                  <span class="ambient-mode-icon">☀️</span>
+                  <span class="ambient-mode-name">Light Ambient</span>
+                  <span class="ambient-mode-tag">High Clarity</span>
+                </button>
+
+                <button type="button" class="ambient-mode-card" data-mode="crimson" title="Dark surfaces with signature red illumination and glowing borders">
+                  <span class="ambient-mode-icon">🔴</span>
+                  <span class="ambient-mode-name">Crimson</span>
+                  <span class="ambient-mode-tag">Brand Red</span>
+                </button>
+
+                <button type="button" class="ambient-mode-card" data-mode="minimal" title="Zero blurs or glows for distraction-free performance">
+                  <span class="ambient-mode-icon">◻️</span>
+                  <span class="ambient-mode-name">Minimal</span>
+                  <span class="ambient-mode-tag">Clean Utility</span>
+                </button>
+
+                <button type="button" class="ambient-mode-card" data-mode="custom" title="Fine-tune transparency, blur, and accent intensity">
+                  <span class="ambient-mode-icon">⚙️</span>
+                  <span class="ambient-mode-name">Custom</span>
+                  <span class="ambient-mode-tag">User Controls</span>
+                </button>
+
+              </div>
+
+              <!-- Wallpaper-Aware Color Adaptation Card -->
+              <div class="wallpaper-panel" id="wallpaper-panel">
+                <div class="wallpaper-panel__header">
+                  <span class="wallpaper-panel__title">🖼️ Wallpaper Color Adaptation:</span>
+                  <span class="wallpaper-status-pill" id="wallpaper-status-pill">Windows Wallpaper</span>
+                </div>
+
+                <!-- Palette Color Swatch Preview -->
+                <div class="wallpaper-swatches-row" id="wallpaper-swatches-row">
+                  <div class="swatch-item">
+                    <span class="swatch-circle" id="swatch-dominant" style="background: #141414;"></span>
+                    <span class="swatch-name">Dominant</span>
+                  </div>
+                  <div class="swatch-item">
+                    <span class="swatch-circle" id="swatch-secondary" style="background: #292929;"></span>
+                    <span class="swatch-name">Secondary</span>
+                  </div>
+                  <div class="swatch-item">
+                    <span class="swatch-circle" id="swatch-brand" style="background: #E50914;"></span>
+                    <span class="swatch-name">Brand Red</span>
+                  </div>
+                </div>
+
+                <div class="wallpaper-actions-row">
+                  <button type="button" class="btn-subtle" id="btn-sync-wallpaper">
+                    ⚡ Sync Windows Wallpaper
+                  </button>
+                  <label class="btn-subtle file-upload-label" for="wallpaper-file-input">
+                    📁 Upload Wallpaper Image
+                  </label>
+                  <input type="file" id="wallpaper-file-input" accept="image/*" class="sr-only" />
+                </div>
+              </div>
+
+              <!-- Fine-Tuning Controls (Active in Custom Mode or Expandable) -->
+              <div class="custom-tuning-panel" id="custom-tuning-panel">
+                <div class="tuning-slider-group">
+                  <div class="tuning-slider-header">
+                    <span>Accent Intensity:</span>
+                    <span id="label-accent-intensity">100%</span>
+                  </div>
+                  <input type="range" id="slider-accent-intensity" class="ambient-range" min="50" max="150" value="100" />
+                </div>
+
+                <div class="tuning-slider-group">
+                  <div class="tuning-slider-header">
+                    <span>Background Transparency:</span>
+                    <span id="label-bg-transparency">75%</span>
+                  </div>
+                  <input type="range" id="slider-bg-transparency" class="ambient-range" min="20" max="100" value="75" />
+                </div>
+
+                <div class="tuning-slider-group">
+                  <div class="tuning-slider-header">
+                    <span>Backdrop Blur:</span>
+                    <span id="label-backdrop-blur">16px</span>
+                  </div>
+                  <input type="range" id="slider-backdrop-blur" class="ambient-range" min="0" max="30" value="16" />
+                </div>
+
+                <div class="tuning-toggle-row">
+                  <label class="toggle-label" for="toggle-audio-glow">
+                    <span>Audio-Reactive Ambient Glow</span>
+                  </label>
+                  <input type="checkbox" id="toggle-audio-glow" checked class="ambient-checkbox" />
+                </div>
+
+                <div class="tuning-toggle-row">
+                  <label class="toggle-label" for="toggle-reduced-motion">
+                    <span>Reduced Motion (Accessibility)</span>
+                  </label>
+                  <input type="checkbox" id="toggle-reduced-motion" class="ambient-checkbox" />
+                </div>
+
+                <button type="button" class="btn-ghost btn-reset-ambient" id="btn-reset-ambient">
+                  Reset Appearance Defaults
+                </button>
+              </div>
+            </section>
+
+            <!-- System Telemetry & Connection Card -->
+            <div class="stats-card glass-card">
+              <h3 class="stats-card__title">System Telemetry</h3>
+              <ul class="stats-list">
+                <li class="stats-list__item">
+                  <span class="stats-list__key">Status</span>
+                  <span class="stats-list__val status-chip" id="quick-conn-status">Connecting</span>
+                </li>
+                <li class="stats-list__item">
+                  <span class="stats-list__key">Server Host</span>
+                  <span class="stats-list__val" id="quick-server-ip">—</span>
+                </li>
+                <li class="stats-list__item">
+                  <span class="stats-list__key">Active Source</span>
+                  <span class="stats-list__val" id="quick-active-source">Auto-Detect</span>
+                </li>
+                <li class="stats-list__item">
+                  <span class="stats-list__key">NTP Latency</span>
+                  <span class="stats-list__val" id="quick-latency">—</span>
+                </li>
+              </ul>
+
+              <!-- Connection Settings Form -->
+              <form class="settings-form-subtle" id="settings-form" novalidate aria-label="Connection settings">
+                <div class="settings-row settings-row--col">
+                  <label class="settings-label" for="settings-ws-address">
+                    <span class="settings-label__text">Server Address</span>
+                  </label>
+                  <input
+                    type="url"
+                    id="settings-ws-address"
+                    class="settings-input"
+                    value="http://localhost:5000"
+                    placeholder="http://192.168.1.100:5000"
+                    aria-label="WebSocket server address"
+                    pattern="^(wss?|https?)://.+"
+                  />
+                </div>
+                <div class="settings-actions">
+                  <button type="submit" class="btn-primary-sm" id="btn-save-settings">
+                    Save Address
+                  </button>
+                </div>
+              </form>
+            </div>
+
+          </div>
+
+        </div>
+
+        <!-- ====================================================
+             CONNECTED DEVICES SECTION (Live Real Data Only)
+        ==================================================== -->
+        <section class="devices-section" id="devices-section" aria-labelledby="devices-heading">
+          <div class="section-header">
+            <div class="section-title-wrap">
+              <h2 class="section-title" id="devices-heading">Connected Devices</h2>
+              <span class="section-count" id="device-count-badge" aria-live="polite">0 devices</span>
+            </div>
+            <span class="section-hint">Real-time wireless synchronization</span>
+          </div>
+
+          <div class="device-grid" id="device-grid" role="list" aria-label="Connected devices list">
+            <!-- Empty state (No fake data!) -->
+            <div class="device-empty" id="device-empty" role="listitem">
+              <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <circle cx="32" cy="32" r="30" stroke="currentColor" stroke-width="2" opacity="0.3"/>
+                <path d="M20 28L32 22L44 28V42H20V28Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" opacity="0.5"/>
+                <circle cx="32" cy="52" r="2" fill="currentColor" opacity="0.5"/>
+                <line x1="32" y1="42" x2="32" y2="50" stroke="currentColor" stroke-width="2" opacity="0.5"/>
+              </svg>
+              <p>No external devices connected yet.</p>
+              <p class="device-empty__hint">Open this URL on your phone or tablet on the same Wi-Fi network to stream instantly.</p>
+            </div>
+          </div>
+        </section>
+
+      </main>
+
+    </div>
+
+  </div>
+
+  <!-- ============================================================
+       SOCKET.IO CLIENT LIBRARY (Offline Local First + Fallback)
+  ============================================================ -->
+  <script src="socket.io.min.js"></script>
+  <script>
+    if (typeof io === 'undefined') {
+      document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"><\/script>');
+    }
+  </script>
+
+  <!-- ============================================================
+       MAIN SCRIPT
+  ============================================================ -->
+  <script src="script.js"></script>
+
+</body>
+</html>

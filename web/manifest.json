@@ -1,0 +1,16 @@
+{
+  "name": "SyncSpeaker",
+  "short_name": "SyncSpeaker",
+  "description": "Synchronized audio playback across multiple devices over WiFi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d0d1a",
+  "theme_color": "#0d0d1a",
+  "icons": [
+    {
+      "src": "favicon.ico",
+      "sizes": "64x64",
+      "type": "image/x-icon"
+    }
+  ]
+}
