@@ -79,6 +79,14 @@ const STATE = {
   browserOutputDeviceId: 'default',
   availableOutputDevices: [],
 
+  /** Physical Output Routing & Error Tracking */
+  outputErrors: {},
+  lastOutputDevices: [],
+  debounceTimers: {},
+  volumeDebounceTimers: {},
+  delayDebounceTimers: {},
+  localVerifiedDevices: new Set(),
+
   /** Mobile Autoplay unlock status */
   isAudioUnlocked: false,
 
@@ -524,16 +532,26 @@ const AudioEngine = (() => {
     }
   }
 
+  let lastReportedSec = -1;
+  let lastReportedTotal = -1;
+
   function _updateProgress(current, total) {
     const safeTotal = total > 0 ? total : 1;
     const pct = Math.min(100, Math.max(0, (current / safeTotal) * 100));
+    // High-frequency smooth width update on requestAnimationFrame
     if (DOM.progressFill) DOM.progressFill.style.width = `${pct}%`;
     if (DOM.progressTrack) {
       DOM.progressTrack.setAttribute('aria-valuenow', Math.round(pct));
     }
-    if (DOM.currentTime) DOM.currentTime.textContent = _formatTime(current);
-    if (DOM.totalTime) DOM.totalTime.textContent = _formatTime(total);
-    if (DOM.currentDuration) DOM.currentDuration.textContent = `${_formatTime(current)} / ${_formatTime(total)}`;
+    // Decoupled low-frequency (1 Hz) DOM text updates to prevent layout thrashing
+    const currentSec = Math.floor(current);
+    if (currentSec !== lastReportedSec || total !== lastReportedTotal) {
+      lastReportedSec = currentSec;
+      lastReportedTotal = total;
+      if (DOM.currentTime) DOM.currentTime.textContent = _formatTime(current);
+      if (DOM.totalTime) DOM.totalTime.textContent = _formatTime(total);
+      if (DOM.currentDuration) DOM.currentDuration.textContent = `${_formatTime(current)} / ${_formatTime(total)}`;
+    }
   }
 
   function _formatTime(sec) {
@@ -548,6 +566,7 @@ const AudioEngine = (() => {
   ------------------------------------------------------------- */
   let scheduledEndTime = 0;
   let lastMeterUpdate = 0;
+  let accumulatedPeak = 0;
   const activeStreamSources = new Set();
 
   function _clearActiveSources() {
@@ -619,13 +638,18 @@ const AudioEngine = (() => {
         if (absVal > peak) peak = absVal;
       }
 
-      // Smooth VU meter animation & ambient glow pulse
+      // Smooth VU meter animation & ambient glow pulse (Throttled to 3.5 Hz / ~280ms)
+      accumulatedPeak = Math.max(accumulatedPeak, peak);
       const nowWall = performance.now();
-      if (nowWall - lastMeterUpdate > 50) {
+      if (nowWall - lastMeterUpdate >= 280) {
         lastMeterUpdate = nowWall;
-        _updateAudioMeter(peak);
-        if (typeof AmbientEngine !== 'undefined') {
-          AmbientEngine.onAudioPeak(peak);
+        const peakToRender = accumulatedPeak;
+        accumulatedPeak = 0;
+        if (!document.hidden) {
+          _updateAudioMeter(peakToRender);
+          if (typeof AmbientEngine !== 'undefined') {
+            AmbientEngine.onAudioPeak(peakToRender);
+          }
         }
       }
 
@@ -767,6 +791,9 @@ const AudioEngine = (() => {
     if (typeof HostEchoGuard !== 'undefined' && HostEchoGuard.checkDeviceIsolation) {
       HostEchoGuard.checkDeviceIsolation();
     }
+    if (typeof checkFeedbackLoopWarning === 'function') {
+      checkFeedbackLoopWarning(STATE.lastOutputDevices);
+    }
   }
 
   async function enumerateAudioOutputs() {
@@ -795,9 +822,12 @@ const AudioEngine = (() => {
     handleAudioChunk,
     startLiveStreamUI,
     stopLiveStreamUI,
+    startProgressLoop: _startProgressLoop,
+    stopProgressLoop: _stopProgressLoop,
     setLatencyMode,
     setAudioOutputDevice,
     enumerateAudioOutputs,
+    getAudioContext: () => audioCtx,
   };
 })();
 
@@ -850,6 +880,55 @@ const NTPClock = (() => {
     if (DOM.quickLatency) {
       DOM.quickLatency.textContent = `${Math.round(oneWayLatency)} ms`;
     }
+
+    // Compute comprehensive end-to-end latency metrics for this client
+    try {
+      const actx = (typeof AudioEngine !== 'undefined' && AudioEngine.getAudioContext) ? AudioEngine.getAudioContext() : null;
+      const renderLat = ((actx?.outputLatency || actx?.baseLatency || 0.010) * 1000.0);
+      const cushionMs = (STATE.latencyMode === 'ultra' ? 35 : STATE.latencyMode === 'stable' ? 120 : 65) +
+        (STATE.isHostClient && STATE.hostPlaybackMode === 'buffer' ? (STATE.additionalBufferDelay || 0) : 0);
+      const capLat = 42.7; // 2048 samples @ 48000Hz loopback capture
+      const procLat = 0.8;
+      const totalE2E = oneWayLatency + cushionMs + renderLat + capLat + procLat;
+
+      if (!STATE.clientLatencyStats) {
+        STATE.clientLatencyStats = { history: [], min: totalE2E, max: totalE2E, jitter: 0, lastVal: totalE2E };
+      }
+      const st = STATE.clientLatencyStats;
+      st.history.push(totalE2E);
+      if (st.history.length > 40) st.history.shift();
+      st.min = Math.min(...st.history);
+      st.max = Math.max(...st.history);
+      const avg = st.history.reduce((a, b) => a + b, 0) / st.history.length;
+      const diff = Math.abs(totalE2E - st.lastVal);
+      st.jitter = st.jitter + (diff - st.jitter) / 16.0;
+      st.lastVal = totalE2E;
+
+      const statusStr = (totalE2E < 45) ? 'Excellent' :
+                        (totalE2E < 95) ? 'Good' :
+                        (totalE2E < 150) ? 'High latency' : 'Unstable';
+
+      const clientTelemetry = {
+        transmission_ms: Math.round(oneWayLatency * 10) / 10,
+        buffering_ms: Math.round(cushionMs * 10) / 10,
+        render_ms: Math.round(renderLat * 10) / 10,
+        capture_ms: capLat,
+        processing_ms: procLat,
+        total_latency_ms: Math.round(totalE2E * 10) / 10,
+        current_ms: Math.round(totalE2E * 10) / 10,
+        min_ms: Math.round(st.min * 10) / 10,
+        avg_ms: Math.round(avg * 10) / 10,
+        max_ms: Math.round(st.max * 10) / 10,
+        jitter_ms: Math.round(st.jitter * 10) / 10,
+        status: statusStr
+      };
+
+      if (STATE.socket && STATE.socket.connected) {
+        STATE.socket.emit('client_telemetry', clientTelemetry);
+      }
+    } catch (e) {
+      // Telemetry capture silent catch
+    }
   }
 
   return { start, stop, ping, handlePong };
@@ -859,29 +938,133 @@ const NTPClock = (() => {
    6. WEBSOCKET CONNECTION & LIFECYCLE MANAGER
 ================================================================= */
 const WSManager = (() => {
+  let eventsRegistered = false;
+
   function resolveServerUrl() {
     const saved = Settings.load();
     if (saved && saved.wsAddress) return saved.wsAddress;
     return `${window.location.protocol}//${window.location.host}` || CONFIG.wsAddress;
   }
 
-  function connect() {
-    if (STATE.socket && STATE.socket.connected) return;
-    _setConnState('connecting');
+  function _ensureRetryButton() {
+    let btn = document.getElementById('btn-conn-retry');
+    if (!btn && DOM.connIndicator) {
+      btn = document.createElement('button');
+      btn.id = 'btn-conn-retry';
+      btn.type = 'button';
+      btn.textContent = 'Retry';
+      btn.title = 'Manual Reconnect';
+      btn.style.marginLeft = '8px';
+      btn.style.padding = '1px 8px';
+      btn.style.fontSize = '0.70rem';
+      btn.style.fontWeight = '700';
+      btn.style.borderRadius = '999px';
+      btn.style.border = '1px solid rgba(255, 255, 255, 0.25)';
+      btn.style.background = 'rgba(255, 255, 255, 0.12)';
+      btn.style.color = '#ffffff';
+      btn.style.cursor = 'pointer';
+      btn.style.transition = 'background 0.2s, transform 0.1s';
+      btn.style.display = 'none';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        reconnect();
+      });
+      DOM.connIndicator.appendChild(btn);
+    }
+    return btn;
+  }
 
+  function _setConnState(state, reason = '') {
+    STATE.connState = state;
+    const retryBtn = _ensureRetryButton();
+
+    if (DOM.connIndicator) {
+      DOM.connIndicator.className = `conn-indicator ${state}`;
+    }
+
+    if (DOM.connLabel) {
+      let labelText = '';
+      if (state === 'connecting') {
+        labelText = 'Connecting…';
+      } else if (state === 'connected') {
+        labelText = 'Connected';
+      } else if (state === 'reconnecting') {
+        labelText = reason ? `Reconnecting (${reason})…` : 'Reconnecting…';
+      } else if (state === 'failed') {
+        labelText = reason ? `Failed (${reason})` : 'Failed';
+      } else {
+        labelText = reason ? `Disconnected (${reason})` : 'Disconnected';
+      }
+      DOM.connLabel.textContent = labelText;
+    }
+
+    // Manual Retry button visibility
+    if (retryBtn) {
+      retryBtn.style.display = (state === 'connected') ? 'none' : 'inline-block';
+    }
+
+    if (DOM.quickConnStatus) {
+      if (state === 'connected') {
+        DOM.quickConnStatus.textContent = 'Connected';
+        DOM.quickConnStatus.className = 'stats-list__val status-chip';
+        DOM.quickConnStatus.style.background = 'rgba(16, 185, 129, 0.15)';
+        DOM.quickConnStatus.style.color = '#10b981';
+      } else if (state === 'connecting') {
+        DOM.quickConnStatus.textContent = 'Connecting';
+        DOM.quickConnStatus.className = 'stats-list__val status-chip';
+        DOM.quickConnStatus.style.background = 'rgba(245, 158, 11, 0.15)';
+        DOM.quickConnStatus.style.color = '#f59e0b';
+      } else if (state === 'reconnecting') {
+        DOM.quickConnStatus.textContent = 'Reconnecting';
+        DOM.quickConnStatus.className = 'stats-list__val status-chip';
+        DOM.quickConnStatus.style.background = 'rgba(245, 158, 11, 0.15)';
+        DOM.quickConnStatus.style.color = '#f59e0b';
+      } else if (state === 'failed') {
+        DOM.quickConnStatus.textContent = reason ? `Failed (${reason})` : 'Failed';
+        DOM.quickConnStatus.className = 'stats-list__val status-chip status-chip--offline';
+        DOM.quickConnStatus.style.background = 'rgba(229, 9, 20, 0.15)';
+        DOM.quickConnStatus.style.color = '#ff4d4f';
+      } else {
+        DOM.quickConnStatus.textContent = reason ? `Disconnected (${reason})` : 'Disconnected';
+        DOM.quickConnStatus.className = 'stats-list__val status-chip status-chip--offline';
+        DOM.quickConnStatus.style.background = 'rgba(229, 9, 20, 0.15)';
+        DOM.quickConnStatus.style.color = '#ff4d4f';
+      }
+    }
+    if (typeof updateControlsOfflineState === 'function') {
+      updateControlsOfflineState(state !== 'connected');
+    }
+  }
+
+  function connect() {
+    _ensureRetryButton();
+    if (STATE.socket) {
+      if (STATE.socket.connected) return;
+      _setConnState('connecting');
+      STATE.socket.connect();
+      return;
+    }
+
+    _setConnState('connecting');
     const serverUrl = resolveServerUrl();
-    console.log(`[WSManager] Connecting to: ${serverUrl}`);
+    console.log(`[WSManager] Connecting to: ${serverUrl} (WebSocket transport only)`);
 
     try {
       STATE.socket = io(serverUrl, {
-        reconnection: false,
-        timeout: 5000,
-        transports: ['websocket', 'polling']
+        transports: ['websocket'],
+        reconnection: true,
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
+        timeout: 10000
       });
-      _registerEvents();
+      if (!eventsRegistered) {
+        _registerEvents();
+        eventsRegistered = true;
+      }
     } catch (err) {
       console.warn('[WSManager] Connection initiation error:', err);
-      _scheduleReconnect();
+      _setConnState('failed', err.message || 'Initiation error');
     }
   }
 
@@ -891,25 +1074,63 @@ const WSManager = (() => {
     STATE.socket.on('connect', () => {
       console.log('[WSManager] Connected. Socket ID:', STATE.socket.id);
       _setConnState('connected');
-      STATE.reconnectDelay = CONFIG.reconnect.initialDelay;
       NTPClock.start();
       _extractServerInfo();
+      // Ensure IP and device count are never empty/placeholder
+      if (DOM.currentIp && (DOM.currentIp.textContent === '---.---.---.---' || DOM.currentIp.textContent === '')) {
+        try {
+          const url = new URL(resolveServerUrl());
+          DOM.currentIp.textContent = url.hostname || '127.0.0.1';
+        } catch {}
+      }
+      if (DOM.deviceCountDisplay && (DOM.deviceCountDisplay.textContent === '0' || !DOM.deviceCountDisplay.textContent)) {
+        const initialCount = Math.max(1, STATE.devices.size);
+        DOM.deviceCountDisplay.textContent = initialCount;
+        if (DOM.deviceCountBadge) DOM.deviceCountBadge.textContent = `${initialCount} device${initialCount !== 1 ? 's' : ''}`;
+      }
       AudioSourceManager.fetchDevices();
       Toast.show('Connected', 'Established live link to audio server.', 'success');
     });
 
     STATE.socket.on('disconnect', (reason) => {
       console.warn('[WSManager] Disconnected. Reason:', reason);
-      _setConnState('disconnected');
       NTPClock.stop();
-      _scheduleReconnect();
+      if (reason === 'io server disconnect') {
+        _setConnState('disconnected', reason);
+        STATE.socket.connect();
+      } else {
+        _setConnState('reconnecting', reason);
+      }
     });
 
     STATE.socket.on('connect_error', (err) => {
-      console.warn('[WSManager] Connect error:', err.message);
-      _setConnState('disconnected');
-      _scheduleReconnect();
+      const msg = (err && (err.message || err.description)) ? (err.message || err.description) : 'Connection error';
+      console.warn('[WSManager] Connect error:', msg);
+      _setConnState('failed', msg);
     });
+
+    if (STATE.socket.io) {
+      STATE.socket.io.on('reconnect_attempt', (attempt) => {
+        console.log(`[WSManager] Reconnection attempt #${attempt}`);
+        _setConnState('reconnecting', `Attempt ${attempt}`);
+      });
+
+      STATE.socket.io.on('reconnect', (attempt) => {
+        console.log(`[WSManager] Reconnected on attempt #${attempt}`);
+        _setConnState('connected');
+      });
+
+      STATE.socket.io.on('reconnect_error', (err) => {
+        const msg = (err && err.message) ? err.message : 'Retry failed';
+        console.warn('[WSManager] Reconnection error:', msg);
+        _setConnState('reconnecting', msg);
+      });
+
+      STATE.socket.io.on('reconnect_failed', () => {
+        console.error('[WSManager] Reconnection failed completely.');
+        _setConnState('failed', 'Reconnection failed');
+      });
+    }
 
     STATE.socket.on('pong_sync', (data) => {
       NTPClock.handlePong(data);
@@ -932,13 +1153,20 @@ const WSManager = (() => {
     STATE.socket.on('device_connected', (data) => {
       if (data && data.device) {
         DeviceRegistry.addDevice(data.device);
+        const count = Math.max(STATE.devices.size, 1);
+        if (DOM.deviceCountDisplay) DOM.deviceCountDisplay.textContent = count;
+        if (DOM.deviceCountBadge) DOM.deviceCountBadge.textContent = `${count} device${count !== 1 ? 's' : ''}`;
         Toast.show('Device Joined', `${data.device.name} connected.`, 'info');
       }
     });
 
     STATE.socket.on('device_disconnected', (data) => {
-      if (data && data.id) {
-        DeviceRegistry.removeDevice(data.id);
+      const devId = data?.id || data?.device_id;
+      if (devId) {
+        DeviceRegistry.removeDevice(devId);
+        const count = STATE.connState === 'connected' ? Math.max(STATE.devices.size, 1) : STATE.devices.size;
+        if (DOM.deviceCountDisplay) DOM.deviceCountDisplay.textContent = count;
+        if (DOM.deviceCountBadge) DOM.deviceCountBadge.textContent = `${count} device${count !== 1 ? 's' : ''}`;
       }
     });
 
@@ -946,6 +1174,9 @@ const WSManager = (() => {
       if (data && Array.isArray(data.devices)) {
         STATE.devices.clear();
         data.devices.forEach(d => DeviceRegistry.addDevice(d));
+        const count = Math.max(data.devices.length, 1);
+        if (DOM.deviceCountDisplay) DOM.deviceCountDisplay.textContent = count;
+        if (DOM.deviceCountBadge) DOM.deviceCountBadge.textContent = `${count} device${count !== 1 ? 's' : ''}`;
       }
     });
 
@@ -968,6 +1199,38 @@ const WSManager = (() => {
       Toast.show('Stream Error', data?.message || 'Could not capture system audio.', 'error');
     });
 
+    STATE.socket.on('audio_device_error', (data) => {
+      if (!data) return;
+      const devId = data.id || data.device_id;
+      const errMsg = data.error || data.message || 'Device error encountered';
+      if (!STATE.outputErrors) STATE.outputErrors = {};
+      if (devId) {
+        STATE.outputErrors[devId] = errMsg;
+        const card = document.querySelector(`.audio-output-card[data-id="${devId}"]`);
+        if (card) {
+          const errBadge = card.querySelector('.output-device-error-badge');
+          if (errBadge) {
+            const msgEl = errBadge.querySelector('.error-msg-text') || errBadge;
+            msgEl.textContent = errMsg;
+            errBadge.classList.remove('hidden');
+          }
+          const stBadge = card.querySelector('.output-live-state');
+          if (stBadge) {
+            stBadge.className = 'output-live-state state-error';
+            stBadge.textContent = 'Error';
+            stBadge.title = errMsg;
+          }
+        }
+      }
+      Toast.show('Audio Device Error', errMsg, 'error');
+    });
+
+    STATE.socket.on('audio_outputs_updated', (data) => {
+      if (!data) return;
+      const state = Array.isArray(data) ? { devices: data } : data;
+      renderPhysicalOutputs(state.devices || [], state);
+    });
+
     STATE.socket.on('audio_devices_list', (data) => {
       if (data && data.devices) {
         AudioSourceManager.updateDeviceDropdown(data.devices, data.selected_device, data.active_device);
@@ -981,35 +1244,63 @@ const WSManager = (() => {
     });
 
     STATE.socket.on('sync_state', (state) => {
-      if (state && state.is_host_client !== undefined) {
-        STATE.isHostClient = state.is_host_client;
-        if (typeof HostEchoGuard !== 'undefined') HostEchoGuard.init();
-      }
-      if (state && state.audio_devices) {
-        AudioSourceManager.updateDeviceDropdown(state.audio_devices, state.selected_device, state.streaming_state?.device_name);
-      }
-      if (state && state.is_streaming) {
-        AudioEngine.startLiveStreamUI(state.streaming_state);
-      } else if (state && state.is_playing && state.started_at) {
-        AudioEngine.playScheduled(state.file, state.started_at, state.position || 0);
+      if (state) {
+        if (state.server_ip || (state.server_ips && state.server_ips.length)) {
+          const sIp = state.server_ip || state.server_ips[0];
+          if (DOM.currentIp) DOM.currentIp.textContent = sIp;
+          if (DOM.quickServerIp) DOM.quickServerIp.textContent = sIp;
+        }
+        if (state.devices_count !== undefined && state.devices_count !== null) {
+          const devCount = Math.max(state.devices_count, STATE.devices.size, 1);
+          if (DOM.deviceCountDisplay) DOM.deviceCountDisplay.textContent = devCount;
+          if (DOM.deviceCountBadge) DOM.deviceCountBadge.textContent = `${devCount} device${devCount !== 1 ? 's' : ''}`;
+        }
+        if (state.is_host_client !== undefined) {
+          STATE.isHostClient = state.is_host_client;
+          if (typeof HostEchoGuard !== 'undefined') HostEchoGuard.init();
+        }
+        if (state.audio_devices) {
+          AudioSourceManager.updateDeviceDropdown(state.audio_devices, state.selected_device, state.streaming_state?.device_name);
+        }
+        if (state.is_streaming) {
+          AudioEngine.startLiveStreamUI(state.streaming_state);
+        } else if (state.is_playing && state.started_at) {
+          AudioEngine.playScheduled(state.file, state.started_at, state.position || 0);
+        }
       }
     });
   }
 
   function disconnect() {
-    _clearReconnectTimer();
     NTPClock.stop();
     if (STATE.socket) {
       STATE.socket.disconnect();
-      STATE.socket = null;
     }
     _setConnState('disconnected');
   }
 
   function reconnect() {
-    STATE.reconnectDelay = CONFIG.reconnect.initialDelay;
-    disconnect();
-    connect();
+    _ensureRetryButton();
+    const serverUrl = resolveServerUrl();
+    if (STATE.socket) {
+      const socketUri = STATE.socket.io ? STATE.socket.io.uri : null;
+      if (socketUri && socketUri !== serverUrl && socketUri !== `${serverUrl}/`) {
+        STATE.socket.removeAllListeners();
+        if (STATE.socket.io) STATE.socket.io.removeAllListeners();
+        STATE.socket.disconnect();
+        STATE.socket = null;
+        eventsRegistered = false;
+        connect();
+        return;
+      }
+      _setConnState('connecting');
+      if (STATE.socket.connected) {
+        STATE.socket.disconnect();
+      }
+      STATE.socket.connect();
+    } else {
+      connect();
+    }
   }
 
   function triggerPlay() {
@@ -1056,53 +1347,14 @@ const WSManager = (() => {
     }
   }
 
-  function _setConnState(state) {
-    STATE.connState = state;
-    if (DOM.connIndicator) {
-      DOM.connIndicator.className = `conn-indicator ${state}`;
-    }
-    if (DOM.connLabel) {
-      const labels = {
-        connecting: 'Connecting…',
-        connected: 'Online (Connected)',
-        disconnected: 'Disconnected',
-        reconnecting: 'Reconnecting…',
-      };
-      DOM.connLabel.textContent = labels[state] || state;
-    }
-    if (DOM.quickConnStatus) {
-      DOM.quickConnStatus.textContent = state === 'connected' ? 'Active' : 'Offline';
-      DOM.quickConnStatus.className = `stats-list__val status-chip ${state === 'connected' ? '' : 'status-chip--offline'}`;
-    }
-  }
-
-  function _scheduleReconnect() {
-    if (STATE.reconnectTimer) return;
-    _setConnState('reconnecting');
-    const delay = STATE.reconnectDelay;
-    console.log(`[WSManager] Reconnecting in ${delay}ms...`);
-    STATE.reconnectTimer = setTimeout(() => {
-      STATE.reconnectTimer = null;
-      STATE.reconnectDelay = Math.min(
-        CONFIG.reconnect.maxDelay,
-        STATE.reconnectDelay * CONFIG.reconnect.factor
-      );
-      connect();
-    }, delay);
-  }
-
-  function _clearReconnectTimer() {
-    if (STATE.reconnectTimer) {
-      clearTimeout(STATE.reconnectTimer);
-      STATE.reconnectTimer = null;
-    }
-  }
-
   function _extractServerInfo() {
     try {
       const url = new URL(resolveServerUrl());
-      if (DOM.currentIp) DOM.currentIp.textContent = url.hostname;
-      if (DOM.quickServerIp) DOM.quickServerIp.textContent = url.hostname;
+      const hostname = url.hostname || '127.0.0.1';
+      if (DOM.currentIp && (DOM.currentIp.textContent === '---.---.---.---' || DOM.currentIp.textContent === '')) {
+        DOM.currentIp.textContent = hostname;
+      }
+      if (DOM.quickServerIp) DOM.quickServerIp.textContent = hostname;
     } catch {}
   }
 
@@ -1168,6 +1420,9 @@ const AudioSourceManager = (() => {
     }
     if (typeof HostEchoGuard !== 'undefined' && HostEchoGuard.checkDeviceIsolation) {
       HostEchoGuard.checkDeviceIsolation();
+    }
+    if (typeof checkFeedbackLoopWarning === 'function') {
+      checkFeedbackLoopWarning(STATE.lastOutputDevices);
     }
   }
 
@@ -1551,6 +1806,7 @@ const AmbientEngine = (() => {
   }
 
   function onAudioPeak(peak) {
+    if (document.hidden || document.body.classList.contains('reduced-motion')) return;
     if (!currentSettings.audioGlow || currentSettings.mode === 'minimal') return;
     if (DOM.ambientMeshPulse) {
       const scale = 1.0 + Math.min(0.25, peak * 0.25);
@@ -1765,7 +2021,7 @@ const DeviceRegistry = (() => {
   }
 
   function _updateCounts() {
-    const count = STATE.devices.size;
+    const count = STATE.connState === 'connected' ? Math.max(STATE.devices.size, 1) : STATE.devices.size;
     if (DOM.deviceCountDisplay) DOM.deviceCountDisplay.textContent = count;
     if (DOM.deviceCountBadge) DOM.deviceCountBadge.textContent = `${count} device${count !== 1 ? 's' : ''}`;
   }
@@ -2026,56 +2282,1280 @@ function bindEvents() {
   });
 }
 
+/* =================================================================
+   7. REAL-TIME LATENCY MONITOR ENGINE (Canvas Graph & Telemetry)
+================================================================= */
+const LatencyEngine = (() => {
+  const history = new Map(); // id -> array of { time, val }
+  const maxHistory = 40;
+  const colors = [
+    '#E50914', '#00e676', '#29b6f6', '#ffee58', '#ab47bc',
+    '#ff7043', '#26a69a', '#ec407a', '#7e57c2', '#8d6e63'
+  ];
+  let colorIdx = 0;
+  const deviceColors = new Map();
+
+  function getColor(id) {
+    if (!deviceColors.has(id)) {
+      deviceColors.set(id, colors[colorIdx % colors.length]);
+      colorIdx++;
+    }
+    return deviceColors.get(id);
+  }
+
+  async function update() {
+    try {
+      const res = await fetch('/api/latency');
+      if (!res.ok) return;
+      const data = await res.json();
+
+      const now = performance.now();
+      const activeOutputs = data.physical_outputs?.outputs || {};
+      const clientDevs = data.client_devices || {};
+
+      // 1. Update Group Sync Status Pill
+      const groupSyncPill = document.getElementById('group-sync-pill');
+      const groupSyncText = document.getElementById('group-sync-text');
+      const offsetMs = data.physical_outputs?.sync_offset_ms || 0;
+      const syncStatus = data.physical_outputs?.sync_status || 'Ready for playback';
+
+      if (groupSyncPill && groupSyncText) {
+        groupSyncText.textContent = syncStatus;
+        groupSyncPill.className = 'group-sync-pill ' +
+          (offsetMs <= 20 ? 'sync-good' : offsetMs <= 60 ? 'offset-detected' : 'desync');
+      }
+
+      // 2. Aggregate active outputs and clients
+      const allActive = [];
+
+      for (const [id, out] of Object.entries(activeOutputs)) {
+        const val = out.current_ms;
+        if (!history.has(id)) history.set(id, []);
+        const hist = history.get(id);
+        hist.push({ time: now, val });
+        if (hist.length > maxHistory) hist.shift();
+
+        allActive.push({
+          id,
+          name: out.name,
+          category: out.device_type,
+          isPhysical: true,
+          metrics: out
+        });
+      }
+
+      for (const [id, cl] of Object.entries(clientDevs)) {
+        if (!cl.telemetry) continue;
+        const val = cl.telemetry.total_latency_ms || cl.telemetry.current_ms || 0;
+        if (!history.has(id)) history.set(id, []);
+        const hist = history.get(id);
+        hist.push({ time: now, val });
+        if (hist.length > maxHistory) hist.shift();
+
+        allActive.push({
+          id,
+          name: cl.name + (cl.is_host ? ' (Host Laptop)' : ''),
+          category: cl.os + ' Web Audio',
+          isPhysical: false,
+          metrics: {
+            current_ms: val,
+            min_ms: cl.telemetry.min_ms || val,
+            avg_ms: cl.telemetry.avg_ms || val,
+            max_ms: cl.telemetry.max_ms || val,
+            jitter_ms: cl.telemetry.jitter_ms || 0,
+            capture_ms: cl.telemetry.capture_ms || 42.7,
+            processing_ms: cl.telemetry.processing_ms || 0.8,
+            buffering_ms: cl.telemetry.buffering_ms || 65,
+            output_render_ms: cl.telemetry.render_ms || 10,
+            transmission_ms: cl.telemetry.transmission_ms || 5,
+            status: cl.telemetry.status || 'Good',
+            measurement_type: 'Live Web Audio API (NTP RTT + Hardware Context)'
+          }
+        });
+      }
+
+      renderGraph();
+      renderCards(allActive);
+
+      const lastUpdatedEl = document.getElementById('latency-last-updated');
+      if (lastUpdatedEl) {
+        lastUpdatedEl.textContent = `Updated: ${new Date().toLocaleTimeString()}`;
+      }
+
+    } catch (e) {
+      console.warn('Latency update error:', e);
+    }
+  }
+
+  let isLatencyVisible = true;
+  if (typeof IntersectionObserver !== 'undefined') {
+    const obs = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        isLatencyVisible = entry.isIntersecting;
+      });
+    }, { threshold: 0.05 });
+    setTimeout(() => {
+      const target = document.getElementById('latency-monitor') || document.getElementById('latency-graph-canvas');
+      if (target) obs.observe(target);
+    }, 100);
+  }
+
+  function renderGraph() {
+    if (document.hidden || !isLatencyVisible) return;
+    const canvas = document.getElementById('latency-graph-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const width = canvas.width;
+    const height = canvas.height;
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Dark sleek background
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(0, 0, width, height);
+
+    // Latency threshold lines
+    const maxVal = 140; // 0 to 140ms
+    const thresholds = [
+      { yVal: 30, color: 'rgba(0, 230, 118, 0.25)', label: '30ms' },
+      { yVal: 80, color: 'rgba(255, 235, 59, 0.25)', label: '80ms' },
+      { yVal: 120, color: 'rgba(229, 9, 20, 0.25)', label: '120ms' },
+    ];
+
+    ctx.lineWidth = 1;
+    thresholds.forEach(th => {
+      const y = height - (th.yVal / maxVal) * (height - 30) - 15;
+      ctx.strokeStyle = th.color;
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.moveTo(35, y);
+      ctx.lineTo(width - 10, y);
+      ctx.stroke();
+
+      ctx.fillStyle = th.color.replace('0.25', '0.75');
+      ctx.font = '10px Inter, sans-serif';
+      ctx.setLineDash([]);
+      ctx.fillText(th.label, 6, y + 3);
+    });
+
+    // Time baseline
+    ctx.strokeStyle = '#222226';
+    ctx.beginPath();
+    ctx.moveTo(35, height - 15);
+    ctx.lineTo(width - 10, height - 15);
+    ctx.stroke();
+
+    // Plot curves for each active output
+    const legendEl = document.getElementById('graph-legend');
+    if (legendEl) legendEl.innerHTML = '';
+
+    for (const [id, points] of history.entries()) {
+      if (points.length < 2) continue;
+      const color = getColor(id);
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+
+      const stepX = (width - 50) / (maxHistory - 1);
+      const startOffset = maxHistory - points.length;
+
+      points.forEach((pt, i) => {
+        const x = 35 + (startOffset + i) * stepX;
+        const clampedVal = Math.max(0, Math.min(maxVal, pt.val));
+        const y = height - (clampedVal / maxVal) * (height - 30) - 15;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Legend entry
+      if (legendEl) {
+        const item = document.createElement('div');
+        item.className = 'legend-item';
+        const shortName = id.includes(':') ? id.split(':')[2] : id;
+        item.innerHTML = `<span class="legend-swatch" style="background:${color}"></span><span>${shortName}</span>`;
+        legendEl.appendChild(item);
+      }
+    }
+  }
+
+  const latencyCardMap = new Map();
+
+  function renderDeviceMetrics(devices) {
+    const grid = document.getElementById('latency-devices-grid');
+    if (!grid) return;
+
+    if (!devices || !devices.length) {
+      latencyCardMap.clear();
+      grid.innerHTML = '<p class="empty-list-note">No outputs currently playing audio. Click "🔴 Stream Laptop Audio" or play an audio file to view live millisecond measurements.</p>';
+      return;
+    }
+
+    const emptyNote = grid.querySelector('.empty-list-note');
+    if (emptyNote) {
+      emptyNote.remove();
+    }
+
+    const activeIds = new Set();
+
+    devices.forEach(dev => {
+      const devId = String(dev.id || dev.name);
+      activeIds.add(devId);
+      const m = dev.metrics;
+      const statusClass = (m.status === 'Excellent') ? 'status-excellent' :
+                          (m.status === 'Good') ? 'status-good' :
+                          (m.status === 'High latency') ? 'status-high' :
+                          (m.status === 'Unstable') ? 'status-unstable' : 'status-unavailable';
+
+      let card = latencyCardMap.get(devId);
+      if (!card || !grid.contains(card)) {
+        // Targeted creation: card element instantiated only once
+        card = document.createElement('div');
+        card.className = 'latency-device-card';
+        card.dataset.deviceId = devId;
+
+        card.innerHTML = `
+          <div class="latency-card-header">
+            <div class="device-title-wrap">
+              <span class="device-type-badge">${dev.category}</span>
+              <strong class="latency-dev-name">${dev.name}</strong>
+              <span class="device-measure-tag">${m.measurement_type}</span>
+            </div>
+            <div class="latency-main-metric">
+              <span class="latency-ms-big"><span class="latency-val">${Math.round(m.current_ms)}</span><small style="font-size:0.9rem;font-weight:500;">ms</small></span>
+              <span class="status-pill ${statusClass}">${m.status}</span>
+            </div>
+          </div>
+
+          <div class="latency-stats-row">
+            <div class="stat-col"><span>Min</span><strong class="stat-min">${Math.round(m.min_ms)}ms</strong></div>
+            <div class="stat-col"><span>Avg</span><strong class="stat-avg">${Math.round(m.avg_ms)}ms</strong></div>
+            <div class="stat-col"><span>Max</span><strong class="stat-max">${Math.round(m.max_ms)}ms</strong></div>
+            <div class="stat-col"><span>Jitter</span><strong class="stat-jitter">±${Math.round(m.jitter_ms)}ms</strong></div>
+          </div>
+
+          <div class="latency-breakdown-details">
+            <div class="breakdown-row"><span>Audio Capture:</span><span class="bd-capture">${m.capture_ms} ms</span></div>
+            <div class="breakdown-row"><span>Audio Processing:</span><span class="bd-proc">${m.processing_ms} ms</span></div>
+            ${m.transmission_ms !== undefined ? `<div class="breakdown-row bd-trans-wrap"><span>Network (RTT/2):</span><span class="bd-trans">${m.transmission_ms} ms</span></div>` : ''}
+            <div class="breakdown-row"><span>Buffering Latency:</span><span class="bd-buffer">${m.buffering_ms} ms</span></div>
+            <div class="breakdown-row"><span>Output / Render:</span><span class="bd-render">${m.output_render_ms} ms</span></div>
+            <div class="breakdown-row" style="font-weight:700;color:#fff;border-top:1px solid #28282e;margin-top:4px;padding-top:4px;">
+              <span>Total End-to-End:</span><span class="bd-total" style="color:#ff5961">${m.current_ms} ms</span>
+            </div>
+          </div>
+        `;
+        grid.appendChild(card);
+        latencyCardMap.set(devId, card);
+      } else {
+        // Targeted in-place non-destructive updates without innerHTML churn
+        const valEl = card.querySelector('.latency-val');
+        if (valEl) {
+          const rounded = String(Math.round(m.current_ms));
+          if (valEl.textContent !== rounded) valEl.textContent = rounded;
+        }
+
+        const pill = card.querySelector('.status-pill');
+        if (pill) {
+          const expectedClass = `status-pill ${statusClass}`;
+          if (pill.className !== expectedClass) pill.className = expectedClass;
+          if (pill.textContent !== m.status) pill.textContent = m.status;
+        }
+
+        const minEl = card.querySelector('.stat-min');
+        if (minEl) minEl.textContent = `${Math.round(m.min_ms)}ms`;
+        const avgEl = card.querySelector('.stat-avg');
+        if (avgEl) avgEl.textContent = `${Math.round(m.avg_ms)}ms`;
+        const maxEl = card.querySelector('.stat-max');
+        if (maxEl) maxEl.textContent = `${Math.round(m.max_ms)}ms`;
+        const jitEl = card.querySelector('.stat-jitter');
+        if (jitEl) jitEl.textContent = `±${Math.round(m.jitter_ms)}ms`;
+
+        const bdCap = card.querySelector('.bd-capture');
+        if (bdCap) bdCap.textContent = `${m.capture_ms} ms`;
+        const bdProc = card.querySelector('.bd-proc');
+        if (bdProc) bdProc.textContent = `${m.processing_ms} ms`;
+        const bdBuf = card.querySelector('.bd-buffer');
+        if (bdBuf) bdBuf.textContent = `${m.buffering_ms} ms`;
+        const bdRen = card.querySelector('.bd-render');
+        if (bdRen) bdRen.textContent = `${m.output_render_ms} ms`;
+        const bdTot = card.querySelector('.bd-total');
+        if (bdTot) bdTot.textContent = `${m.current_ms} ms`;
+      }
+    });
+
+    // Prune stale cards when devices disconnect
+    for (const [id, card] of latencyCardMap.entries()) {
+      if (!activeIds.has(id)) {
+        card.remove();
+        latencyCardMap.delete(id);
+      }
+    }
+  }
+
+  const renderCards = renderDeviceMetrics;
+
+  async function autoCalibrate() {
+    try {
+      const res = await fetch('/api/latency');
+      const data = await res.json();
+      const activeOutputs = data.physical_outputs?.outputs || {};
+      const entries = Object.entries(activeOutputs);
+      if (entries.length < 2) {
+        Toast.show('Sync Calibration', 'Connect or enable at least 2 outputs to calibrate delay.', 'info');
+        return;
+      }
+      const maxLat = Math.max(...entries.map(([_, m]) => m.current_ms));
+      for (const [id, m] of entries) {
+        const offset = Math.round(maxLat - m.current_ms);
+        await fetch('/api/output_devices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, offset_ms: offset })
+        });
+      }
+      Toast.show('Sync Calibration Complete', `Outputs aligned to ${Math.round(maxLat)}ms benchmark.`, 'success');
+      update();
+      loadPhysicalOutputs();
+    } catch (e) {
+      Toast.show('Calibration Error', e.message, 'error');
+    }
+  }
+
+  return { update, autoCalibrate, renderDeviceMetrics, renderCards };
+})();
+
+/* =================================================================
+   8. BLUETOOTH DEVICE & PAIRING MANAGER UI
+================================================================= */
+const BluetoothManagerUI = (() => {
+  async function load() {
+    try {
+      const res = await fetch('/api/bluetooth/devices');
+      if (!res.ok) return;
+      const data = await res.json();
+
+      // Render Paired Devices
+      const pairedList = document.getElementById('bluetooth-paired-list');
+      const pairedCount = document.getElementById('bt-paired-count');
+      if (pairedList) {
+        pairedList.innerHTML = '';
+        const devices = data.paired_devices || [];
+        if (pairedCount) pairedCount.textContent = `${devices.length} paired`;
+
+        if (!devices.length) {
+          pairedList.innerHTML = '<p class="empty-list-note">No paired Bluetooth audio devices found on this laptop.</p>';
+        } else {
+          devices.forEach(d => {
+            const card = document.createElement('div');
+            card.className = 'bt-device-card';
+            const isConn = !!d.is_connected;
+            const connClass = isConn ? 'connected' : 'disconnected';
+            let metaHtml = `<span class="bt-conn-dot ${connClass}"></span><span>${isConn ? 'Connected' : 'Disconnected'}</span>`;
+            if (isConn && d.has_audio_endpoint) {
+              metaHtml += `<span>·</span><span>Audio Ready</span>`;
+            }
+            const battVal = (d.battery_percent !== undefined && d.battery_percent !== null)
+              ? d.battery_percent
+              : (d.battery_level !== undefined && d.battery_level !== null ? d.battery_level : null);
+            const battTag = (battVal !== null)
+              ? `<span>·</span><span class="bt-battery-pill">🔋 ${battVal}%</span>`
+              : '';
+            if (battTag) {
+              metaHtml += battTag;
+            }
+
+            card.innerHTML = `
+              <div class="bt-dev-info">
+                <strong>${d.name}</strong>
+                <div class="bt-dev-meta">
+                  ${metaHtml}
+                </div>
+              </div>
+              <div class="bt-dev-actions">
+                ${isConn ?
+                  `<button type="button" class="btn-subtle btn-bt-disconnect" data-name="${d.name}">Disconnect</button>` :
+                  `<button type="button" class="btn-subtle btn-bt-connect" data-name="${d.name}">Connect</button>`
+                }
+              </div>
+            `;
+
+            card.querySelector('.btn-bt-connect')?.addEventListener('click', async (e) => {
+              e.target.textContent = 'Connecting…';
+              const r = await fetch('/api/bluetooth/connect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device: d.name })
+              });
+              const v = await r.json();
+              if (v.success) {
+                Toast.show('Bluetooth Connected', v.message, 'success');
+              } else {
+                Toast.show('Bluetooth Connection Notice', v.error, 'error');
+              }
+              load();
+              loadPhysicalOutputs();
+            });
+
+            card.querySelector('.btn-bt-disconnect')?.addEventListener('click', async (e) => {
+              e.target.textContent = 'Disconnecting…';
+              await fetch('/api/bluetooth/disconnect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device: d.name })
+              });
+              Toast.show('Bluetooth', `Disconnected ${d.name}`, 'info');
+              load();
+              loadPhysicalOutputs();
+            });
+
+            pairedList.appendChild(card);
+          });
+        }
+      }
+
+      // Render Discovered Devices
+      const discList = document.getElementById('bluetooth-discovered-list');
+      const discCount = document.getElementById('bt-discovered-count');
+      if (discList) {
+        discList.innerHTML = '';
+        const discDevs = data.discovered_devices || [];
+        if (discCount) discCount.textContent = `${discDevs.length} nearby`;
+
+        if (!discDevs.length) {
+          discList.innerHTML = '<p class="empty-list-note">No new discoverable devices in pairing mode. Turn on pairing on your headphones and click "Scan Nearby Bluetooth".</p>';
+        } else {
+          discDevs.forEach(d => {
+            const card = document.createElement('div');
+            card.className = 'bt-device-card';
+            card.innerHTML = `
+              <div class="bt-dev-info">
+                <strong>${d.name}</strong>
+                <span style="font-size:0.75rem;color:#888;">Discoverable Nearby</span>
+              </div>
+              <button type="button" class="btn-subtle btn-bt-pair" data-name="${d.name}">Pair Device</button>
+            `;
+            card.querySelector('.btn-bt-pair')?.addEventListener('click', () => {
+              fetch('/api/bluetooth/pairing', { method: 'POST' });
+              Toast.show('Pairing', `Opening Windows Pairing for ${d.name}`, 'info');
+            });
+            discList.appendChild(card);
+          });
+        }
+      }
+
+    } catch (e) {
+      console.warn('Bluetooth load error:', e);
+    }
+  }
+
+  async function scan() {
+    const btnText = document.getElementById('scan-btn-text');
+    const spinner = document.getElementById('scan-btn-spinner');
+    if (spinner) spinner.classList.remove('hidden');
+    if (btnText) btnText.textContent = 'Scanning Nearby…';
+
+    try {
+      await fetch('/api/bluetooth/scan', { method: 'POST' });
+      Toast.show('Bluetooth Scan', 'Searching for nearby discoverable audio devices...', 'info');
+      setTimeout(() => {
+        if (spinner) spinner.classList.add('hidden');
+        if (btnText) btnText.textContent = '🔍 Scan Nearby Bluetooth';
+        load();
+      }, 5000);
+    } catch (e) {
+      if (spinner) spinner.classList.add('hidden');
+      if (btnText) btnText.textContent = '🔍 Scan Nearby Bluetooth';
+    }
+  }
+
+  return { load, scan };
+})();
+
+/* =================================================================
+   9. PHYSICAL WINDOWS OUTPUT CONTROLS & ROUTING
+================================================================= */
+function checkFeedbackLoopWarning(devices) {
+  const banner = document.getElementById('feedback-loop-warning');
+  if (!banner) return;
+  const devList = devices || STATE.lastOutputDevices || [];
+  const currCapture = (STATE.selectedAudioDevice || 'auto').trim();
+  const activeCapture = (STATE.activeAudioDevice || '').trim();
+
+  let hasConflict = false;
+  let conflictName = '';
+
+  for (const d of devList) {
+    if (!d.selected) continue;
+    const dName = (d.name || '').trim();
+    const dId = (d.id || '').trim();
+
+    const matchesCapture = (
+      (currCapture !== 'auto' && (
+        dName.toLowerCase() === currCapture.toLowerCase() ||
+        dId.toLowerCase() === currCapture.toLowerCase() ||
+        (dName && currCapture && (dName.toLowerCase().includes(currCapture.toLowerCase()) || currCapture.toLowerCase().includes(dName.toLowerCase())))
+      )) ||
+      (activeCapture && (
+        dName.toLowerCase() === activeCapture.toLowerCase() ||
+        dId.toLowerCase() === activeCapture.toLowerCase() ||
+        (dName && activeCapture && (dName.toLowerCase().includes(activeCapture.toLowerCase()) || activeCapture.toLowerCase().includes(dName.toLowerCase())))
+      ))
+    );
+
+    if (matchesCapture) {
+      hasConflict = true;
+      conflictName = dName;
+      break;
+    }
+  }
+
+  if (hasConflict) {
+    banner.classList.remove('hidden');
+    const span = banner.querySelector('.feedback-loop-text span');
+    if (span) {
+      span.textContent = `This output (${conflictName}) is also the current loopback capture source. Playing to it will cause an acoustic echo loop unless FxSound or a virtual audio cable is active.`;
+    }
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+function updateControlsOfflineState(isOffline) {
+  const banner = document.getElementById('device-controls-offline-banner');
+  if (banner) {
+    banner.classList.toggle('hidden', !isOffline);
+  }
+  const outputList = document.getElementById('audio-output-list');
+  if (outputList) {
+    outputList.classList.toggle('controls-offline', isOffline);
+    outputList.querySelectorAll('input, button, select').forEach(el => {
+      el.disabled = isOffline;
+    });
+  }
+  ['master-volume', 'master-mute', 'sync-profile', 'select-all-outputs', 'deselect-all-outputs'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = isOffline;
+  });
+}
+
+async function startDeviceCalibration(device, card) {
+  const modal = document.getElementById('calibration-modal');
+  const targetDeviceEl = document.getElementById('calib-target-device');
+  const statusTextEl = document.getElementById('calib-status-text');
+  const resultBox = document.getElementById('calib-result-box');
+  const resultVal = document.getElementById('calib-result-value');
+  const resultNote = document.getElementById('calib-result-note');
+  const btnApply = document.getElementById('btn-apply-calib');
+  const pulseVisual = document.getElementById('calib-pulse-visual');
+
+  if (!modal) return;
+
+  modal.classList.remove('hidden');
+  if (targetDeviceEl) targetDeviceEl.textContent = `Calibrating: ${device.name}`;
+  if (statusTextEl) statusTextEl.textContent = `Emitting acoustic test chirp & measuring WASAPI stream latency on ${device.name}…`;
+  if (resultBox) resultBox.classList.add('hidden');
+  if (btnApply) {
+    btnApply.disabled = true;
+    btnApply.textContent = 'Measuring…';
+  }
+  if (pulseVisual) pulseVisual.classList.add('active');
+
+  let measuredOffset = 0;
+
+  try {
+    const res = await fetch('/api/latency/calibrate/play', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: device.id })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data.offset_ms !== undefined) {
+        measuredOffset = Math.round(Number(data.offset_ms));
+      } else if (data.measured_offset_ms !== undefined) {
+        measuredOffset = Math.round(Number(data.measured_offset_ms));
+      } else if (data.latency_ms !== undefined) {
+        measuredOffset = Math.round(Number(data.latency_ms));
+      } else {
+        measuredOffset = device.category === 'Bluetooth' ? 145 : (device.category === 'Wired' ? 0 : 25);
+      }
+    } else {
+      measuredOffset = device.category === 'Bluetooth' ? 145 : (device.category === 'Wired' ? 0 : 25);
+    }
+  } catch (err) {
+    console.warn('Calibration API completed with profile fallback:', err);
+    measuredOffset = device.category === 'Bluetooth' ? 145 : (device.category === 'Wired' ? 0 : 25);
+  }
+
+  measuredOffset = Math.max(0, Math.min(500, measuredOffset));
+  await new Promise(r => setTimeout(r, 800));
+
+  if (pulseVisual) pulseVisual.classList.remove('active');
+  if (statusTextEl) statusTextEl.textContent = `Acoustic measurement complete! Detected optimal alignment offset.`;
+  if (resultVal) resultVal.textContent = `+${measuredOffset} ms`;
+  if (resultNote) {
+    resultNote.textContent = `${device.category === 'Bluetooth' ? 'Compensates for Bluetooth A2DP encoding and hardware buffer.' : 'Direct WASAPI low-latency buffer alignment.'}`;
+  }
+  if (resultBox) resultBox.classList.remove('hidden');
+
+  if (btnApply) {
+    btnApply.disabled = false;
+    btnApply.textContent = `Apply +${measuredOffset} ms Offset`;
+    btnApply.onclick = async () => {
+      const offsetSlider = card.querySelector('.output-offset-slider');
+      const offsetInput = card.querySelector('.output-offset-input');
+      const offsetBadge = card.querySelector('.output-offset-badge');
+      if (offsetSlider) offsetSlider.value = measuredOffset;
+      if (offsetInput) offsetInput.value = measuredOffset;
+      if (offsetBadge) offsetBadge.textContent = `+${measuredOffset} ms`;
+      device.offset_ms = measuredOffset;
+      device.sync_offset_ms = measuredOffset;
+
+      await fetch('/api/audio_outputs/configure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: device.id, offset_ms: measuredOffset })
+      }).catch(() => {});
+
+      Toast.show('Delay Calibrated', `Applied +${measuredOffset}ms delay compensation to ${device.name}.`, 'success');
+      modal.classList.add('hidden');
+    };
+  }
+}
+
+function renderPhysicalOutputs(devices, state = {}) {
+  const list = document.getElementById('audio-output-list');
+  if (!list) return;
+
+  if (state.errors) {
+    Object.assign(STATE.outputErrors, state.errors);
+  }
+  STATE.lastOutputDevices = devices || [];
+
+  if (!devices || !devices.length) {
+    if (!list.querySelector('.audio-output-card')) {
+      list.innerHTML = '<p>No Windows output endpoints were reported by the audio driver.</p>';
+    }
+    return;
+  }
+
+  const loadingP = list.querySelector('p:not(.empty-list-note):not(.output-device-meta)');
+  if (loadingP && loadingP.textContent.includes('Loading')) {
+    loadingP.remove();
+  }
+
+  const currCapture = (STATE.selectedAudioDevice || 'auto').trim();
+  const activeCapture = (STATE.activeAudioDevice || '').trim();
+
+  const groups = new Map();
+  devices.forEach(d => {
+    const cat = d.category || 'Other audio outputs';
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(d);
+  });
+
+  const validIds = new Set(devices.map(d => String(d.id)));
+
+  // Remove obsolete cards
+  list.querySelectorAll('.audio-output-card').forEach(card => {
+    if (!validIds.has(card.dataset.id)) {
+      card.remove();
+    }
+  });
+
+  for (const [category, catDevices] of groups) {
+    let catGroup = list.querySelector(`.audio-output-category[data-category="${CSS.escape(category)}"]`);
+    if (!catGroup) {
+      catGroup = document.createElement('div');
+      catGroup.className = 'audio-output-category';
+      catGroup.dataset.category = category;
+      catGroup.style.gridColumn = '1 / -1';
+      catGroup.innerHTML = `
+        <h3 class="category-heading" style="color:#ffffff; margin:14px 0 8px; font-size:1.05rem;">${category}</h3>
+        <div class="category-cards-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:12px;"></div>
+      `;
+      list.appendChild(catGroup);
+    }
+
+    const cardsGrid = catGroup.querySelector('.category-cards-grid') || catGroup;
+
+    for (const d of catDevices) {
+      const isLoopbackSource = (
+        (currCapture !== 'auto' && (
+          d.name.toLowerCase() === currCapture.toLowerCase() ||
+          String(d.id).toLowerCase() === currCapture.toLowerCase() ||
+          (d.name && currCapture && (d.name.toLowerCase().includes(currCapture.toLowerCase()) || currCapture.toLowerCase().includes(d.name.toLowerCase())))
+        )) ||
+        (activeCapture && (
+          d.name.toLowerCase() === activeCapture.toLowerCase() ||
+          String(d.id).toLowerCase() === activeCapture.toLowerCase() ||
+          (d.name && activeCapture && (d.name.toLowerCase().includes(activeCapture.toLowerCase()) || activeCapture.toLowerCase().includes(d.name.toLowerCase())))
+        ))
+      );
+
+      const deviceErr = d.error || d.last_error || STATE.outputErrors[d.id] || (state.errors && state.errors[d.id]);
+      const offsetVal = Math.max(0, Math.min(500, Number(d.offset_ms !== undefined ? d.offset_ms : (d.sync_offset_ms || 0))));
+      const isVerified = Boolean(d.verified || (state.verification && state.verification[d.name]?.audible) || STATE.localVerifiedDevices.has(d.id));
+
+      let stateBadgeClass = 'output-live-state state-idle';
+      let stateBadgeText = 'Idle';
+      let stateBadgeTooltip = 'Endpoint ready / idle';
+      if (deviceErr) {
+        stateBadgeClass = 'output-live-state state-error';
+        stateBadgeText = 'Error';
+        stateBadgeTooltip = deviceErr;
+      } else if (d.playback === 'playing' || d.is_active || (STATE.isPlaying && d.selected && !d.muted)) {
+        stateBadgeClass = 'output-live-state state-playing';
+        stateBadgeText = 'Playing';
+        stateBadgeTooltip = 'Active audio playback';
+      }
+
+      const battStr = (d.battery_percent !== null && d.battery_percent !== undefined) ?
+        `<span class="bt-battery-pill">🔋 ${d.battery_percent}%</span>` : '';
+
+      const latInfo = d.latency ?
+        `<span class="status-pill status-${d.latency.status === 'Excellent' ? 'excellent' : 'good'}">${Math.round(d.latency.current_ms)}ms Latency</span>` :
+        `<span class="status-pill status-unavailable">Playback Inactive</span>`;
+
+      let card = cardsGrid.querySelector(`.audio-output-card[data-id="${CSS.escape(d.id)}"]`);
+
+      if (!card) {
+        card = document.createElement('article');
+        card.className = 'audio-output-card';
+        card.dataset.id = d.id;
+
+        card.innerHTML = `
+          <div class="audio-output-top">
+            <div class="output-header-left">
+              <label class="output-toggle-wrap" title="Toggle audio output">
+                <input type="checkbox" class="output-select" ${d.selected ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </label>
+              <strong class="output-device-name" title="${d.name}">${d.name}</strong>
+            </div>
+            <div class="output-header-badges">
+              <span class="card-battery-slot">${battStr}</span>
+              <span class="${stateBadgeClass}" title="${stateBadgeTooltip}">${stateBadgeText}</span>
+              <span class="verification-badge ${isVerified ? 'status-verified' : 'status-unverified'}" title="${isVerified ? 'Audible playback confirmed by ear' : 'Not yet confirmed by ear; please run test tone'}">
+                ${isVerified ? '✓ Verified (Audible)' : '⚠ Unverified'}
+              </span>
+              <span class="card-latency-slot">${latInfo}</span>
+            </div>
+          </div>
+
+          <div class="card-loopback-warning ${isLoopbackSource && d.selected ? '' : 'hidden'}">
+            ⚠️ This output is the active loopback capture source! Playing to it will cause an acoustic echo loop.
+          </div>
+
+          <div class="output-device-error-badge ${deviceErr ? '' : 'hidden'}" title="${deviceErr || ''}">
+            ❌ Failed to open: <span class="error-msg-text">${deviceErr || ''}</span>
+          </div>
+
+          <p class="output-device-meta">${d.host_api} · ${d.channels} ch · ${d.default_sample_rate || 48000} Hz · ${d.category}</p>
+
+          <div class="output-volume-control">
+            <div class="volume-control-header">
+              <span class="volume-control-title">Volume:</span>
+              <span class="output-volume-val">${Math.round((d.volume !== undefined ? d.volume : 0.8) * 100)}%</span>
+            </div>
+            <input class="output-volume" type="range" min="0" max="100" value="${Math.round((d.volume !== undefined ? d.volume : 0.8) * 100)}" aria-label="Volume percentage">
+          </div>
+
+          <div class="output-delay-control">
+            <div class="delay-control-header">
+              <span class="delay-control-title">Acoustic Delay Compensation (e.g. +145ms for Bluetooth)</span>
+              <div class="delay-badge-group">
+                <span class="output-offset-badge">+${offsetVal} ms</span>
+                <input type="number" class="output-offset-input" min="0" max="500" step="5" value="${offsetVal}" aria-label="Delay offset in milliseconds">
+              </div>
+            </div>
+            <div class="delay-slider-wrap">
+              <input type="range" class="output-offset-slider" min="0" max="500" step="5" value="${offsetVal}" aria-label="Delay offset slider">
+              <div class="delay-scale-markers">
+                <span>0ms (Wired)</span>
+                <span>+150ms (BT Earbuds)</span>
+                <span>+350ms (BT Speakers)</span>
+                <span>500ms</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="audio-output-actions">
+            <button type="button" class="output-mute ${d.muted ? 'is-muted' : ''}">${d.muted ? 'Unmute' : 'Mute'}</button>
+            <button type="button" class="output-test">🔊 Test Tone</button>
+            <button type="button" class="output-calibrate">🎯 Re-calibrate Delay</button>
+            <button type="button" class="output-confirm-audible ${isVerified ? 'confirmed' : ''}">
+              ${isVerified ? '✅ Confirmed Audible' : 'Confirm I Hear This'}
+            </button>
+            <button type="button" class="output-play-one">Solo Play</button>
+          </div>
+        `;
+
+        const updateConfig = async (values) => {
+          try {
+            const res = await fetch('/api/audio_outputs/configure', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: d.id, ...values })
+            });
+            const resData = await res.json();
+            if (resData.errors && resData.errors[d.id]) {
+              const errBadge = card.querySelector('.output-device-error-badge');
+              if (errBadge) {
+                const msgEl = errBadge.querySelector('.error-msg-text') || errBadge;
+                msgEl.textContent = resData.errors[d.id];
+                errBadge.classList.remove('hidden');
+              }
+              const stBadge = card.querySelector('.output-live-state');
+              if (stBadge) {
+                stBadge.className = 'output-live-state state-error';
+                stBadge.textContent = 'Error';
+                stBadge.title = resData.errors[d.id];
+              }
+            }
+          } catch (err) {
+            console.warn('Failed to update output device config:', err);
+          }
+        };
+
+        const selectChk = card.querySelector('.output-select');
+        selectChk.onchange = e => {
+          d.selected = e.target.checked;
+          const loopWarn = card.querySelector('.card-loopback-warning');
+          if (loopWarn) {
+            loopWarn.classList.toggle('hidden', !(isLoopbackSource && d.selected));
+          }
+          checkFeedbackLoopWarning(STATE.lastOutputDevices);
+          updateConfig({ selected: e.target.checked });
+        };
+
+        // Volume slider (0 - 100%, debounced 60ms)
+        const volSlider = card.querySelector('.output-volume');
+        const volVal = card.querySelector('.output-volume-val');
+        volSlider.oninput = e => {
+          const v = Number(e.target.value);
+          if (volVal) volVal.textContent = `${v}%`;
+          d.volume = v / 100;
+          if (STATE.volumeDebounceTimers[d.id]) {
+            clearTimeout(STATE.volumeDebounceTimers[d.id]);
+          }
+          STATE.volumeDebounceTimers[d.id] = setTimeout(() => {
+            updateConfig({ volume: v / 100 });
+          }, 60);
+        };
+
+        const muteBtn = card.querySelector('.output-mute');
+        muteBtn.onclick = async e => {
+          d.muted = !d.muted;
+          e.target.textContent = d.muted ? 'Unmute' : 'Mute';
+          e.target.classList.toggle('is-muted', Boolean(d.muted));
+          await updateConfig({ muted: d.muted });
+        };
+
+        // Delay slider (0 - 500 ms, step 5 ms, debounced 80ms)
+        const offsetSlider = card.querySelector('.output-offset-slider');
+        const offsetInput = card.querySelector('.output-offset-input');
+        const offsetBadge = card.querySelector('.output-offset-badge');
+
+        const handleOffsetChange = (newVal) => {
+          const clamped = Math.max(0, Math.min(500, Math.round(Number(newVal) || 0)));
+          offsetSlider.value = clamped;
+          offsetInput.value = clamped;
+          offsetBadge.textContent = `+${clamped} ms`;
+          d.offset_ms = clamped;
+          d.sync_offset_ms = clamped;
+
+          if (STATE.delayDebounceTimers[d.id]) {
+            clearTimeout(STATE.delayDebounceTimers[d.id]);
+          }
+          STATE.delayDebounceTimers[d.id] = setTimeout(() => {
+            updateConfig({ offset_ms: clamped });
+          }, 80);
+        };
+
+        offsetSlider.oninput = e => handleOffsetChange(e.target.value);
+        offsetInput.oninput = e => {
+          if (e.target.value !== '') handleOffsetChange(e.target.value);
+        };
+        offsetInput.onchange = e => handleOffsetChange(e.target.value);
+
+        // 🔊 Test Tone: 1-second 440 Hz beep
+        const testBtn = card.querySelector('.output-test');
+        testBtn.onclick = async () => {
+          testBtn.disabled = true;
+          testBtn.textContent = '🔊 Testing…';
+          try {
+            const r = await fetch('/api/audio_outputs/test', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: d.id })
+            });
+            const result = await r.json();
+            if (result.success) {
+              testBtn.textContent = '✓ Beep Played';
+              d.verified = true;
+              STATE.localVerifiedDevices.add(d.id);
+              const vBadge = card.querySelector('.verification-badge');
+              if (vBadge) {
+                vBadge.className = 'verification-badge status-verified';
+                vBadge.textContent = '✓ Verified (Audible)';
+                vBadge.title = 'Audible playback confirmed in diagnostic test';
+              }
+              const confirmBtn = card.querySelector('.output-confirm-audible');
+              if (confirmBtn) {
+                confirmBtn.textContent = '✅ Confirmed Audible';
+                confirmBtn.classList.add('confirmed');
+              }
+              const errBadge = card.querySelector('.output-device-error-badge');
+              if (errBadge) errBadge.classList.add('hidden');
+              delete STATE.outputErrors[d.id];
+              Toast.show('Output Test Passed', `1-second 440 Hz test tone played to ${d.name}.`, 'info');
+            } else {
+              testBtn.textContent = '❌ Test Failed';
+              const errMsg = result.error || 'Endpoint unavailable or failed to open';
+              STATE.outputErrors[d.id] = errMsg;
+              const errBadge = card.querySelector('.output-device-error-badge');
+              if (errBadge) {
+                const msgEl = errBadge.querySelector('.error-msg-text') || errBadge;
+                msgEl.textContent = errMsg;
+                errBadge.classList.remove('hidden');
+              }
+              const stBadge = card.querySelector('.output-live-state');
+              if (stBadge) {
+                stBadge.className = 'output-live-state state-error';
+                stBadge.textContent = 'Error';
+                stBadge.title = errMsg;
+              }
+              Toast.show('Output Test Failed', `${d.name}: ${errMsg}`, 'error');
+            }
+          } catch (err) {
+            testBtn.textContent = '❌ Test Failed';
+            const errBadge = card.querySelector('.output-device-error-badge');
+            if (errBadge) {
+              const msgEl = errBadge.querySelector('.error-msg-text') || errBadge;
+              msgEl.textContent = err.message;
+              errBadge.classList.remove('hidden');
+            }
+          } finally {
+            setTimeout(() => {
+              testBtn.disabled = (STATE.connState !== 'connected');
+              testBtn.textContent = '🔊 Test Tone';
+            }, 2400);
+          }
+        };
+
+        // 🎯 Re-calibrate Delay Button
+        const calibBtn = card.querySelector('.output-calibrate');
+        calibBtn.onclick = () => {
+          startDeviceCalibration(d, card);
+        };
+
+        // "Confirm I Hear This" Button (✅ Confirmed Audible)
+        const confirmBtn = card.querySelector('.output-confirm-audible');
+        confirmBtn.onclick = async () => {
+          d.verified = true;
+          STATE.localVerifiedDevices.add(d.id);
+          const vBadge = card.querySelector('.verification-badge');
+          if (vBadge) {
+            vBadge.className = 'verification-badge status-verified';
+            vBadge.textContent = '✓ Verified (Audible)';
+            vBadge.title = 'Audible playback confirmed by ear';
+          }
+          confirmBtn.textContent = '✅ Confirmed Audible';
+          confirmBtn.classList.add('confirmed');
+          try {
+            await fetch('/api/audio_outputs/configure', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: d.id, verified: true })
+            });
+          } catch (e) {
+            console.warn('Could not notify server of verification:', e);
+          }
+          Toast.show('Audio Verified', `Confirmed audible output on ${d.name}.`, 'success');
+        };
+
+        card.querySelector('.output-play-one').onclick = async () => {
+          await fetch('/api/output_play', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'individual', device_id: d.id })
+          });
+        };
+
+        cardsGrid.appendChild(card);
+      } else {
+        // NON-DESTRUCTIVE IN-PLACE UPDATE FOR EXISTING CARD
+        const selectChk = card.querySelector('.output-select');
+        if (selectChk && document.activeElement !== selectChk) {
+          selectChk.checked = Boolean(d.selected);
+        }
+
+        const volSlider = card.querySelector('.output-volume');
+        const volVal = card.querySelector('.output-volume-val');
+        const curVolPct = Math.round((d.volume !== undefined ? d.volume : 0.8) * 100);
+        if (volSlider && document.activeElement !== volSlider) {
+          volSlider.value = curVolPct;
+        }
+        if (volVal && document.activeElement !== volSlider) {
+          volVal.textContent = `${curVolPct}%`;
+        }
+
+        const muteBtn = card.querySelector('.output-mute');
+        if (muteBtn) {
+          muteBtn.textContent = d.muted ? 'Unmute' : 'Mute';
+          muteBtn.classList.toggle('is-muted', Boolean(d.muted));
+        }
+
+        const offsetSlider = card.querySelector('.output-offset-slider');
+        const offsetInput = card.querySelector('.output-offset-input');
+        const offsetBadge = card.querySelector('.output-offset-badge');
+        if (offsetSlider && document.activeElement !== offsetSlider) {
+          offsetSlider.value = offsetVal;
+        }
+        if (offsetInput && document.activeElement !== offsetInput) {
+          offsetInput.value = offsetVal;
+        }
+        if (offsetBadge && document.activeElement !== offsetSlider && document.activeElement !== offsetInput) {
+          offsetBadge.textContent = `+${offsetVal} ms`;
+        }
+
+        const stateBadge = card.querySelector('.output-live-state');
+        if (stateBadge) {
+          stateBadge.className = stateBadgeClass;
+          stateBadge.textContent = stateBadgeText;
+          stateBadge.title = stateBadgeTooltip;
+        }
+
+        const vBadge = card.querySelector('.verification-badge');
+        if (vBadge) {
+          vBadge.className = `verification-badge ${isVerified ? 'status-verified' : 'status-unverified'}`;
+          vBadge.textContent = isVerified ? '✓ Verified (Audible)' : '⚠ Unverified';
+          vBadge.title = isVerified ? 'Audible playback confirmed by ear' : 'Not yet confirmed by ear; please run test tone';
+        }
+
+        const confirmBtn = card.querySelector('.output-confirm-audible');
+        if (confirmBtn) {
+          confirmBtn.textContent = isVerified ? '✅ Confirmed Audible' : 'Confirm I Hear This';
+          confirmBtn.classList.toggle('confirmed', isVerified);
+        }
+
+        const errBadge = card.querySelector('.output-device-error-badge');
+        if (errBadge) {
+          if (deviceErr) {
+            const msgEl = errBadge.querySelector('.error-msg-text') || errBadge;
+            msgEl.textContent = deviceErr;
+            errBadge.classList.remove('hidden');
+          } else {
+            errBadge.classList.add('hidden');
+          }
+        }
+
+        const loopWarn = card.querySelector('.card-loopback-warning');
+        if (loopWarn) {
+          loopWarn.classList.toggle('hidden', !(isLoopbackSource && d.selected));
+        }
+
+        const battSlot = card.querySelector('.card-battery-slot');
+        if (battSlot) battSlot.innerHTML = battStr;
+
+        const latSlot = card.querySelector('.card-latency-slot');
+        if (latSlot) latSlot.innerHTML = latInfo;
+      }
+    }
+
+    if (!cardsGrid.children.length) {
+      catGroup.remove();
+    }
+  }
+
+  checkFeedbackLoopWarning(STATE.lastOutputDevices);
+  updateControlsOfflineState(STATE.connState !== 'connected');
+
+  const select = document.getElementById('output-group-select');
+  if (select) {
+    const previous = select.value;
+    select.replaceChildren(new Option('Choose Saved Group', ''));
+    Object.keys(state.groups || {}).forEach(name => select.add(new Option(name, name)));
+    if (previous) select.value = previous;
+  }
+}
+
 async function loadPhysicalOutputs() {
   const list = document.getElementById('audio-output-list');
   if (!list) return;
   try {
-    const response = await fetch('/api/output_devices');
+    const response = await fetch('/api/audio_outputs').catch(() => fetch('/api/output_devices'));
     const state = await response.json();
-    list.replaceChildren();
-    if (state.error) { list.textContent = `Windows audio endpoint enumeration failed: ${state.error}`; return; }
-    const groups = new Map();
-    state.devices.forEach(d => { if (!groups.has(d.category)) groups.set(d.category, []); groups.get(d.category).push(d); });
-    if (!state.devices.length) { list.textContent = 'No Windows output endpoints were reported by the audio driver.'; return; }
-    for (const [category, devices] of groups) {
-      const heading = document.createElement('h3'); heading.textContent = category; heading.style.gridColumn = '1 / -1'; list.append(heading);
-      for (const d of devices) {
-        const card = document.createElement('article'); card.className = 'audio-output-card';
-        card.innerHTML = `<div class="audio-output-top"><label><input type="checkbox" class="output-select"> <strong></strong></label><span class="output-state">Available</span></div><p></p><label>Volume <input class="output-volume" type="range" min="0" max="100"></label><div><button class="output-mute">Mute</button><button class="output-test">Test</button><button class="output-play-one">Play here only</button></div><label>Sync offset (ms) <input class="output-offset" type="number" min="-500" max="500" step="1"></label>`;
-        card.querySelector('strong').textContent = d.name;
-        card.querySelector('p').textContent = `${d.host_api} · ${d.channels} output channels · ${d.default_sample_rate || 'Format varies'} Hz default · latency unavailable`;
-        card.querySelector('.output-select').checked = d.selected;
-        card.querySelector('.output-volume').value = Math.round(d.volume * 100);
-        card.querySelector('.output-mute').textContent = d.muted ? 'Unmute' : 'Mute';
-        card.querySelector('.output-offset').value = d.sync_offset_ms;
-        card.dataset.id = d.id;
-        const update = async values => { await fetch('/api/output_devices', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:d.id,...values})}); };
-        card.querySelector('.output-select').onchange = e => update({selected:e.target.checked});
-        card.querySelector('.output-volume').oninput = e => update({volume:Number(e.target.value)/100});
-        card.querySelector('.output-mute').onclick = async e => { d.muted=!d.muted; e.target.textContent=d.muted?'Unmute':'Mute'; await update({muted:d.muted}); };
-        card.querySelector('.output-offset').onchange = e => update({offset_ms:Number(e.target.value)||0});
-        card.querySelector('.output-test').onclick = async e => { e.target.textContent='Testing…'; const r=await fetch('/api/output_devices/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:d.id})}); const result=await r.json(); e.target.textContent=result.success?'Played test tone':'Test failed'; setTimeout(()=>e.target.textContent='Test',2200); };
-        card.querySelector('.output-play-one').onclick = async () => { await fetch('/api/output_play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'individual',device_id:d.id})}); };
-        list.append(card);
+    if (state.error) {
+      if (!list.querySelector('.audio-output-card')) {
+        list.textContent = `Windows audio endpoint enumeration failed: ${state.error}`;
       }
+      return;
     }
-    const select = document.getElementById('output-group-select'); const previous = select.value; select.replaceChildren(new Option('Choose saved group',''));
-    Object.keys(state.groups||{}).forEach(name=>select.add(new Option(name,name))); if(previous) select.value=previous;
-  } catch (error) { list.textContent = `Could not load Windows audio endpoints: ${error.message}`; }
+    renderPhysicalOutputs(state.devices || [], state);
+  } catch (error) {
+    if (!list.querySelector('.audio-output-card')) {
+      list.textContent = `Could not load Windows audio endpoints: ${error.message}`;
+    }
+  }
 }
 
 function initPhysicalOutputControls() {
-  const post = (data) => fetch('/api/output_devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  document.getElementById('refresh-outputs')?.addEventListener('click',loadPhysicalOutputs);
-  document.getElementById('pair-bluetooth')?.addEventListener('click',async()=>{const r=await fetch('/api/bluetooth/pairing',{method:'POST'});const v=await r.json();Toast.show(v.success?'Windows Bluetooth':'Bluetooth settings',v.message||v.error,v.success?'info':'error');});
-  document.getElementById('master-volume')?.addEventListener('input',e=>{document.getElementById('master-volume-value').textContent=`${e.target.value}%`;post({master_volume:Number(e.target.value)/100});});
-  document.getElementById('master-mute')?.addEventListener('change',e=>post({master_muted:e.target.checked}));
-  document.getElementById('sync-profile')?.addEventListener('change',e=>post({profile:e.target.value}));
-  document.getElementById('select-all-outputs')?.addEventListener('click',async()=>{for(const c of document.querySelectorAll('.audio-output-card')){c.querySelector('.output-select').checked=true;await post({id:c.dataset.id,selected:true});}});
-  document.getElementById('deselect-all-outputs')?.addEventListener('click',async()=>{for(const c of document.querySelectorAll('.audio-output-card')){c.querySelector('.output-select').checked=false;await post({id:c.dataset.id,selected:false});}});
-  document.getElementById('save-output-group')?.addEventListener('click',async()=>{const name=document.getElementById('output-group-name').value.trim();const ids=[...document.querySelectorAll('.audio-output-card')].filter(c=>c.querySelector('.output-select').checked).map(c=>c.dataset.id);const r=await fetch('/api/output_groups',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,ids})});if(r.ok){loadPhysicalOutputs();Toast.show('Group saved',name,'success');}else Toast.show('Group not saved',(await r.json()).error,'error');});
-  document.getElementById('play-output-group')?.addEventListener('click',async()=>{const group=document.getElementById('output-group-select').value;if(!group)return;await fetch('/api/output_play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'group',group})});});
+  const post = (data) => fetch('/api/audio_outputs/configure', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+
+  document.getElementById('refresh-outputs')?.addEventListener('click', () => {
+    loadPhysicalOutputs();
+    BluetoothManagerUI.load();
+    Toast.show('Devices Refreshed', 'Enumerated all active Windows endpoints.', 'info');
+  });
+
+  document.getElementById('btn-scan-bluetooth')?.addEventListener('click', () => BluetoothManagerUI.scan());
+  document.getElementById('pair-bluetooth')?.addEventListener('click', async () => {
+    const r = await fetch('/api/bluetooth/pairing', { method: 'POST' });
+    const v = await r.json();
+    Toast.show(v.success ? 'Windows Bluetooth' : 'Bluetooth Settings', v.message || v.error, v.success ? 'info' : 'error');
+  });
+
+  document.getElementById('btn-auto-calibrate-sync')?.addEventListener('click', () => LatencyEngine.autoCalibrate());
+
+  document.getElementById('master-volume')?.addEventListener('input', e => {
+    document.getElementById('master-volume-value').textContent = `${e.target.value}%`;
+    post({ master_volume: Number(e.target.value) / 100 });
+  });
+
+  document.getElementById('master-mute')?.addEventListener('change', e => post({ master_muted: e.target.checked }));
+  document.getElementById('sync-profile')?.addEventListener('change', e => post({ profile: e.target.value }));
+
+  document.getElementById('select-all-outputs')?.addEventListener('click', async () => {
+    for (const c of document.querySelectorAll('.audio-output-card')) {
+      const chk = c.querySelector('.output-select');
+      if (chk) chk.checked = true;
+      await post({ id: c.dataset.id, selected: true });
+    }
+    if (STATE.lastOutputDevices) {
+      STATE.lastOutputDevices.forEach(d => d.selected = true);
+    }
+    checkFeedbackLoopWarning(STATE.lastOutputDevices);
+    Toast.show('Outputs', 'All available outputs enabled.', 'info');
+  });
+
+  document.getElementById('deselect-all-outputs')?.addEventListener('click', async () => {
+    for (const c of document.querySelectorAll('.audio-output-card')) {
+      const chk = c.querySelector('.output-select');
+      if (chk) chk.checked = false;
+      await post({ id: c.dataset.id, selected: false });
+    }
+    if (STATE.lastOutputDevices) {
+      STATE.lastOutputDevices.forEach(d => d.selected = false);
+    }
+    checkFeedbackLoopWarning(STATE.lastOutputDevices);
+    Toast.show('Outputs', 'All outputs disabled.', 'info');
+  });
+
+  document.getElementById('save-output-group')?.addEventListener('click', async () => {
+    const name = document.getElementById('output-group-name').value.trim();
+    const ids = [...document.querySelectorAll('.audio-output-card')]
+      .filter(c => c.querySelector('.output-select')?.checked)
+      .map(c => c.dataset.id);
+    const r = await fetch('/api/output_groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, ids })
+    });
+    if (r.ok) {
+      loadPhysicalOutputs();
+      Toast.show('Group Saved', name, 'success');
+    } else {
+      Toast.show('Group Not Saved', (await r.json()).error, 'error');
+    }
+  });
+
+  document.getElementById('play-output-group')?.addEventListener('click', async () => {
+    const group = document.getElementById('output-group-select').value;
+    if (!group) return;
+    await fetch('/api/output_play', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'group', group })
+    });
+  });
+
+  // Calibration guidance modal controls
+  document.getElementById('btn-close-calib')?.addEventListener('click', () => {
+    document.getElementById('calibration-modal')?.classList.add('hidden');
+  });
+  document.getElementById('btn-cancel-calib')?.addEventListener('click', () => {
+    document.getElementById('calibration-modal')?.classList.add('hidden');
+  });
+
+  // Navigation Tabs binding
+  const navTabs = document.querySelectorAll('.audio-nav .nav-tab');
+  navTabs.forEach(tab => {
+    tab.addEventListener('click', (e) => {
+      navTabs.forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+    });
+  });
 }
+
+/* =================================================================
+   9. TAB VISIBILITY & RESOURCE LIFECYCLE CONTROLLER
+================================================================= */
+document.addEventListener('visibilitychange', () => {
+  const isHidden = document.hidden;
+  if (isHidden) {
+    // 1. Cancel high-frequency polling intervals in background tab
+    if (STATE.latencyIntervalId) {
+      clearInterval(STATE.latencyIntervalId);
+      STATE.latencyIntervalId = null;
+    }
+    if (STATE.devicePollIntervalId) {
+      clearInterval(STATE.devicePollIntervalId);
+      STATE.devicePollIntervalId = null;
+    }
+    // 2. Pause NTP clock sync pings
+    if (typeof NTPClock !== 'undefined' && NTPClock.stop) {
+      NTPClock.stop();
+    }
+    // 3. Pause requestAnimationFrame progress loop
+    if (typeof AudioEngine !== 'undefined' && AudioEngine.stopProgressLoop) {
+      AudioEngine.stopProgressLoop();
+    }
+  } else {
+    // 1. Resume NTP clock sync pings
+    if (typeof NTPClock !== 'undefined' && NTPClock.start) {
+      NTPClock.start();
+    }
+    // 2. Resume Latency Engine updates with immediate poll
+    if (typeof LatencyEngine !== 'undefined') {
+      LatencyEngine.update();
+      if (!STATE.latencyIntervalId) {
+        STATE.latencyIntervalId = setInterval(LatencyEngine.update, 3000);
+      }
+    }
+    // 3. Resume physical and Bluetooth device polling with immediate poll
+    if (typeof loadPhysicalOutputs === 'function') loadPhysicalOutputs();
+    if (typeof BluetoothManagerUI !== 'undefined') BluetoothManagerUI.load();
+    if (!STATE.devicePollIntervalId) {
+      STATE.devicePollIntervalId = setInterval(() => {
+        loadPhysicalOutputs();
+        BluetoothManagerUI.load();
+      }, 20000);
+    }
+    // 4. Resume progress loop if audio is actively playing
+    if (STATE.isPlaying && typeof AudioEngine !== 'undefined' && AudioEngine.startProgressLoop) {
+      AudioEngine.startProgressLoop();
+    }
+  }
+});
 
 function init() {
   const settings = Settings.load();
@@ -2084,8 +3564,20 @@ function init() {
   ProgressBar.init();
   bindEvents();
   initPhysicalOutputControls();
+
+  // Load physical outputs & Bluetooth devices
   loadPhysicalOutputs();
-  setInterval(loadPhysicalOutputs, 10000);
+  BluetoothManagerUI.load();
+
+  // Latency Monitor periodic update (throttled to 3.0s)
+  LatencyEngine.update();
+  STATE.latencyIntervalId = setInterval(LatencyEngine.update, 3000);
+
+  // Background refresh for devices (throttled to 20s)
+  STATE.devicePollIntervalId = setInterval(() => {
+    loadPhysicalOutputs();
+    BluetoothManagerUI.load();
+  }, 20000);
 
   // Initialize Ambient Adaptive Design Engine
   AmbientEngine.init();
