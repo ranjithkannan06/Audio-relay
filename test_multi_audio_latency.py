@@ -163,8 +163,8 @@ def run_tests():
             # Dynamically disable d1 while playing!
             output_engine.configure({"id": d1, "selected": False})
             time.sleep(0.1)
-            assert d1 not in output_engine.streams, "Stream 1 failed to disconnect cleanly"
-            assert d2 in output_engine.streams, "Stream 2 should still be playing"
+            assert output_engine.streams[d1].fsm_state == "gated" or d1 not in output_engine.streams, "Stream 1 should be gated or inactive"
+            assert d2 in output_engine.streams and output_engine.streams[d2].fsm_state == "playing", "Stream 2 should still be playing"
             print(" -> Dynamically disabled Stream 1 while Stream 2 continues: SUCCESS")
 
             output_engine.stop()

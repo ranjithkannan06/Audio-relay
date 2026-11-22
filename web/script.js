@@ -86,6 +86,7 @@ const STATE = {
   volumeDebounceTimers: {},
   delayDebounceTimers: {},
   localVerifiedDevices: new Set(),
+  resettingDevices: new Set(),
 
   /** Mobile Autoplay unlock status */
   isAudioUnlocked: false,
@@ -1202,11 +1203,20 @@ const WSManager = (() => {
     STATE.socket.on('audio_device_error', (data) => {
       if (!data) return;
       const devId = data.id || data.device_id;
-      const errMsg = data.error || data.message || 'Device error encountered';
       if (!STATE.outputErrors) STATE.outputErrors = {};
       if (devId) {
+        if (!data.error) {
+          delete STATE.outputErrors[devId];
+          const card = document.querySelector(`.audio-output-card[data-id="${CSS.escape(devId)}"]`);
+          if (card) {
+            const errBadge = card.querySelector('.output-device-error-badge');
+            if (errBadge) errBadge.classList.add('hidden');
+          }
+          return;
+        }
+        const errMsg = data.error || data.message || 'Device error encountered';
         STATE.outputErrors[devId] = errMsg;
-        const card = document.querySelector(`.audio-output-card[data-id="${devId}"]`);
+        const card = document.querySelector(`.audio-output-card[data-id="${CSS.escape(devId)}"]`);
         if (card) {
           const errBadge = card.querySelector('.output-device-error-badge');
           if (errBadge) {
@@ -1221,13 +1231,16 @@ const WSManager = (() => {
             stBadge.title = errMsg;
           }
         }
+        Toast.show('Audio Device Error', errMsg, 'error');
       }
-      Toast.show('Audio Device Error', errMsg, 'error');
     });
 
     STATE.socket.on('audio_outputs_updated', (data) => {
       if (!data) return;
       const state = Array.isArray(data) ? { devices: data } : data;
+      if (state.errors) {
+        STATE.outputErrors = { ...(state.errors || {}) };
+      }
       renderPhysicalOutputs(state.devices || [], state);
     });
 
@@ -2926,21 +2939,82 @@ async function startDeviceCalibration(device, card) {
   }
 }
 
+function getDeviceFSMState(d, deviceErr) {
+  if (STATE.resettingDevices && STATE.resettingDevices.has(d.id)) {
+    return {
+      cls: 'output-live-state state-resetting',
+      text: 'Resetting',
+      tooltip: 'Hardware stream re-initializing…'
+    };
+  }
+  if (deviceErr) {
+    return {
+      cls: 'output-live-state state-error',
+      text: 'Error',
+      tooltip: deviceErr
+    };
+  }
+  const fsm = String(d.state || d.fsm_state || d.playback || '').toLowerCase();
+  if (fsm === 'resetting') {
+    return {
+      cls: 'output-live-state state-resetting',
+      text: 'Resetting',
+      tooltip: 'Hardware stream re-initializing…'
+    };
+  }
+  if (fsm === 'error') {
+    return {
+      cls: 'output-live-state state-error',
+      text: 'Error',
+      tooltip: d.last_error || d.error || 'Device stream error'
+    };
+  }
+  if (fsm === 'gated' || d.muted || (d.is_active && !d.selected)) {
+    return {
+      cls: 'output-live-state state-gated',
+      text: 'Gated (Muted)',
+      tooltip: 'Stream active & persistent, audio gated to silence'
+    };
+  }
+  if (fsm === 'playing' || d.is_active || (STATE.isPlaying && d.selected && !d.muted)) {
+    return {
+      cls: 'output-live-state state-playing',
+      text: 'Playing',
+      tooltip: 'Active audio playback in live sync'
+    };
+  }
+  if (d.selected && !d.muted) {
+    return {
+      cls: 'output-live-state state-playing',
+      text: 'Playing',
+      tooltip: 'Output selected for live playback'
+    };
+  }
+  return {
+    cls: 'output-live-state state-idle',
+    text: 'Idle',
+    tooltip: 'Endpoint ready / idle'
+  };
+}
+
 function renderPhysicalOutputs(devices, state = {}) {
   const list = document.getElementById('audio-output-list');
   if (!list) return;
 
   if (state.errors) {
-    Object.assign(STATE.outputErrors, state.errors);
+    STATE.outputErrors = { ...(state.errors || {}) };
   }
-  STATE.lastOutputDevices = devices || [];
 
-  if (!devices || !devices.length) {
+  // Filter out any synthetic error pseudo-device (e.g. { id: 'err', ... })
+  const validDevices = (devices || []).filter(d => d && d.id && d.id !== 'err');
+  if (!validDevices.length) {
     if (!list.querySelector('.audio-output-card')) {
       list.innerHTML = '<p>No Windows output endpoints were reported by the audio driver.</p>';
     }
     return;
   }
+
+  STATE.lastOutputDevices = validDevices;
 
   const loadingP = list.querySelector('p:not(.empty-list-note):not(.output-device-meta)');
   if (loadingP && loadingP.textContent.includes('Loading')) {
@@ -2951,13 +3025,13 @@ function renderPhysicalOutputs(devices, state = {}) {
   const activeCapture = (STATE.activeAudioDevice || '').trim();
 
   const groups = new Map();
-  devices.forEach(d => {
+  validDevices.forEach(d => {
     const cat = d.category || 'Other audio outputs';
     if (!groups.has(cat)) groups.set(cat, []);
     groups.get(cat).push(d);
   });
 
-  const validIds = new Set(devices.map(d => String(d.id)));
+  const validIds = new Set(validDevices.map(d => String(d.id)));
 
   // Remove obsolete cards
   list.querySelectorAll('.audio-output-card').forEach(card => {
@@ -3000,18 +3074,25 @@ function renderPhysicalOutputs(devices, state = {}) {
       const offsetVal = Math.max(0, Math.min(500, Number(d.offset_ms !== undefined ? d.offset_ms : (d.sync_offset_ms || 0))));
       const isVerified = Boolean(d.verified || (state.verification && state.verification[d.name]?.audible) || STATE.localVerifiedDevices.has(d.id));
 
-      let stateBadgeClass = 'output-live-state state-idle';
-      let stateBadgeText = 'Idle';
-      let stateBadgeTooltip = 'Endpoint ready / idle';
-      if (deviceErr) {
-        stateBadgeClass = 'output-live-state state-error';
-        stateBadgeText = 'Error';
-        stateBadgeTooltip = deviceErr;
-      } else if (d.playback === 'playing' || d.is_active || (STATE.isPlaying && d.selected && !d.muted)) {
-        stateBadgeClass = 'output-live-state state-playing';
-        stateBadgeText = 'Playing';
-        stateBadgeTooltip = 'Active audio playback';
-      }
+      const fsmState = getDeviceFSMState(d, deviceErr);
+      const stateBadgeClass = fsmState.cls;
+      const stateBadgeText = fsmState.text;
+      const stateBadgeTooltip = fsmState.tooltip;
+
+      // Telemetry metrics
+      const bufPct = (d.buffer_fill_pct !== undefined && d.buffer_fill_pct !== null)
+        ? Math.round(d.buffer_fill_pct)
+        : ((d.watermark !== undefined && d.watermark !== null)
+          ? Math.round(d.watermark)
+          : (d.latency && d.latency.buffering_ms !== undefined
+            ? Math.min(100, Math.round((d.latency.buffering_ms / 150) * 100))
+            : (d.selected ? 100 : 0)));
+
+      const driftPpm = (d.drift_ppm !== undefined && d.drift_ppm !== null)
+        ? (d.drift_ppm > 0 ? `+${Math.round(d.drift_ppm)}` : `${Math.round(d.drift_ppm)}`)
+        : (d.clock_drift_ppm !== undefined && d.clock_drift_ppm !== null
+          ? (d.clock_drift_ppm > 0 ? `+${Math.round(d.clock_drift_ppm)}` : `${Math.round(d.clock_drift_ppm)}`)
+          : '0');
 
       const battStr = (d.battery_percent !== null && d.battery_percent !== undefined) ?
         `<span class="bt-battery-pill">🔋 ${d.battery_percent}%</span>` : '';
@@ -3056,6 +3137,12 @@ function renderPhysicalOutputs(devices, state = {}) {
 
           <p class="output-device-meta">${d.host_api} · ${d.channels} ch · ${d.default_sample_rate || 48000} Hz · ${d.category}</p>
 
+          <div class="card-telemetry-row">
+            <span class="telemetry-pill telemetry-buffer" title="Ring buffer watermark / fill percentage">📦 Buffer: <strong>${bufPct}%</strong></span>
+            <span class="telemetry-pill telemetry-drift" title="Real-time clock drift (PPM)">⏱ Drift: <strong>${driftPpm} ppm</strong></span>
+            <span class="telemetry-pill telemetry-delay" title="Applied delay compensation">🎚 Delay: <strong>+${offsetVal} ms</strong></span>
+          </div>
+
           <div class="output-volume-control">
             <div class="volume-control-header">
               <span class="volume-control-title">Volume:</span>
@@ -3090,6 +3177,7 @@ function renderPhysicalOutputs(devices, state = {}) {
             <button type="button" class="output-confirm-audible ${isVerified ? 'confirmed' : ''}">
               ${isVerified ? '✅ Confirmed Audible' : 'Confirm I Hear This'}
             </button>
+            <button type="button" class="output-reset" title="Recover stuck hardware stream">↺ Reset</button>
             <button type="button" class="output-play-one">Solo Play</button>
           </div>
         `;
@@ -3115,6 +3203,10 @@ function renderPhysicalOutputs(devices, state = {}) {
                 stBadge.textContent = 'Error';
                 stBadge.title = resData.errors[d.id];
               }
+            } else {
+              delete STATE.outputErrors[d.id];
+              const errBadge = card.querySelector('.output-device-error-badge');
+              if (errBadge) errBadge.classList.add('hidden');
             }
           } catch (err) {
             console.warn('Failed to update output device config:', err);
@@ -3123,13 +3215,24 @@ function renderPhysicalOutputs(devices, state = {}) {
 
         const selectChk = card.querySelector('.output-select');
         selectChk.onchange = e => {
-          d.selected = e.target.checked;
+          const isChecked = e.target.checked;
+          d.selected = isChecked;
+
+          // Instant UI toggle gating: update state badge immediately without blocking spinner
+          const stBadge = card.querySelector('.output-live-state');
+          if (stBadge && !STATE.resettingDevices.has(d.id)) {
+            const fsm = getDeviceFSMState(d, STATE.outputErrors[d.id]);
+            stBadge.className = fsm.cls;
+            stBadge.textContent = fsm.text;
+            stBadge.title = fsm.tooltip;
+          }
+
           const loopWarn = card.querySelector('.card-loopback-warning');
           if (loopWarn) {
             loopWarn.classList.toggle('hidden', !(isLoopbackSource && d.selected));
           }
           checkFeedbackLoopWarning(STATE.lastOutputDevices);
-          updateConfig({ selected: e.target.checked });
+          updateConfig({ selected: isChecked });
         };
 
         // Volume slider (0 - 100%, debounced 60ms)
@@ -3152,6 +3255,16 @@ function renderPhysicalOutputs(devices, state = {}) {
           d.muted = !d.muted;
           e.target.textContent = d.muted ? 'Unmute' : 'Mute';
           e.target.classList.toggle('is-muted', Boolean(d.muted));
+
+          // Update FSM state badge immediately
+          const stBadge = card.querySelector('.output-live-state');
+          if (stBadge && !STATE.resettingDevices.has(d.id)) {
+            const fsm = getDeviceFSMState(d, STATE.outputErrors[d.id]);
+            stBadge.className = fsm.cls;
+            stBadge.textContent = fsm.text;
+            stBadge.title = fsm.tooltip;
+          }
+
           await updateConfig({ muted: d.muted });
         };
 
@@ -3167,6 +3280,10 @@ function renderPhysicalOutputs(devices, state = {}) {
           offsetBadge.textContent = `+${clamped} ms`;
           d.offset_ms = clamped;
           d.sync_offset_ms = clamped;
+
+          // Update delay in telemetry readout
+          const delayEl = card.querySelector('.telemetry-delay strong');
+          if (delayEl) delayEl.textContent = `+${clamped} ms`;
 
           if (STATE.delayDebounceTimers[d.id]) {
             clearTimeout(STATE.delayDebounceTimers[d.id]);
@@ -3278,6 +3395,47 @@ function renderPhysicalOutputs(devices, state = {}) {
           Toast.show('Audio Verified', `Confirmed audible output on ${d.name}.`, 'success');
         };
 
+        // ↺ Reset Device Button
+        const resetBtn = card.querySelector('.output-reset');
+        if (resetBtn) {
+          resetBtn.onclick = async () => {
+            resetBtn.disabled = true;
+            resetBtn.textContent = '↺ Resetting…';
+            STATE.resettingDevices.add(d.id);
+            delete STATE.outputErrors[d.id];
+
+            const stBadge = card.querySelector('.output-live-state');
+            if (stBadge) {
+              stBadge.className = 'output-live-state state-resetting';
+              stBadge.textContent = 'Resetting';
+              stBadge.title = 'Hardware stream re-initializing…';
+            }
+            const errBadge = card.querySelector('.output-device-error-badge');
+            if (errBadge) errBadge.classList.add('hidden');
+
+            try {
+              const res = await fetch('/api/audio_outputs/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: d.id })
+              });
+              const updatedState = await res.json();
+              STATE.resettingDevices.delete(d.id);
+              Toast.show('Device Reset', `Hardware stream for ${d.name} re-initialized.`, 'info');
+              renderPhysicalOutputs(updatedState.devices || [], updatedState);
+            } catch (err) {
+              STATE.resettingDevices.delete(d.id);
+              Toast.show('Reset Failed', `Failed to reset ${d.name}: ${err.message}`, 'error');
+              loadPhysicalOutputs();
+            } finally {
+              setTimeout(() => {
+                resetBtn.disabled = (STATE.connState !== 'connected');
+                resetBtn.textContent = '↺ Reset';
+              }, 800);
+            }
+          };
+        }
+
         card.querySelector('.output-play-one').onclick = async () => {
           await fetch('/api/output_play', {
             method: 'POST',
@@ -3323,12 +3481,21 @@ function renderPhysicalOutputs(devices, state = {}) {
           offsetBadge.textContent = `+${offsetVal} ms`;
         }
 
+        // Live FSM state badge update
         const stateBadge = card.querySelector('.output-live-state');
         if (stateBadge) {
-          stateBadge.className = stateBadgeClass;
-          stateBadge.textContent = stateBadgeText;
-          stateBadge.title = stateBadgeTooltip;
+          stateBadge.className = fsmState.cls;
+          stateBadge.textContent = fsmState.text;
+          stateBadge.title = fsmState.tooltip;
         }
+
+        // Live Telemetry readouts update
+        const bufEl = card.querySelector('.telemetry-buffer strong');
+        if (bufEl) bufEl.textContent = `${bufPct}%`;
+        const driftEl = card.querySelector('.telemetry-drift strong');
+        if (driftEl) driftEl.textContent = `${driftPpm} ppm`;
+        const delayEl = card.querySelector('.telemetry-delay strong');
+        if (delayEl) delayEl.textContent = `+${offsetVal} ms`;
 
         const vBadge = card.querySelector('.verification-badge');
         if (vBadge) {
@@ -3390,9 +3557,13 @@ async function loadPhysicalOutputs() {
   try {
     const response = await fetch('/api/audio_outputs').catch(() => fetch('/api/output_devices'));
     const state = await response.json();
+    if (state && Array.isArray(state.devices) && state.devices.length > 0) {
+      renderPhysicalOutputs(state.devices, state);
+      return;
+    }
     if (state.error) {
       if (!list.querySelector('.audio-output-card')) {
-        list.textContent = `Windows audio endpoint enumeration failed: ${state.error}`;
+        list.textContent = `Windows audio endpoint enumeration note: ${state.error}`;
       }
       return;
     }
