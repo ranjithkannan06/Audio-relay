@@ -316,115 +316,117 @@ class BluetoothManager:
                 Batteries = $batteries
             } | ConvertTo-Json -Depth 3
             """
-            stdout, err = self._run_ps(ps_script, timeout=8)
-            if not stdout:
-                return self.get_state()
+        stdout, err = self._run_ps(ps_script, timeout=8)
+        if not stdout:
+            return self.get_state()
 
-            try:
-                data = json.loads(stdout)
-                audio_list = data.get("AudioEndpoints") or []
-                if isinstance(audio_list, dict):
-                    audio_list = [audio_list]
-                bt_list = data.get("BluetoothDevices") or []
-                if isinstance(bt_list, dict):
-                    bt_list = [bt_list]
-                batteries = data.get("Batteries") or {}
+        try:
+            data = json.loads(stdout)
+            audio_list = data.get("AudioEndpoints") or []
+            if isinstance(audio_list, dict):
+                audio_list = [audio_list]
+            bt_list = data.get("BluetoothDevices") or []
+            if isinstance(bt_list, dict):
+                bt_list = [bt_list]
+            batteries = data.get("Batteries") or {}
 
-                # Query AUX hardware detection and loopback source
-                self.aux_status = check_aux_plugged_in()
-                self.loopback_source = get_loopback_source_info()
-                loopback_name = (self.loopback_source.get("device_name") or "").lower()
+            # Query AUX hardware detection and loopback source
+            aux_st = check_aux_plugged_in()
+            lb_src = get_loopback_source_info()
+            loopback_name = (lb_src.get("device_name") or "").lower()
 
-                # Filter and annotate Audio Endpoints
-                clean_endpoints = []
-                for a in audio_list:
-                    fname = (a.get("FriendlyName") or "").strip()
-                    inst_id = a.get("InstanceId") or ""
-                    if not fname or not is_clean_playback_endpoint(fname, inst_id):
-                        continue
+            # Filter and annotate Audio Endpoints
+            clean_endpoints = []
+            for a in audio_list:
+                fname = (a.get("FriendlyName") or "").strip()
+                inst_id = a.get("InstanceId") or ""
+                if not fname or not is_clean_playback_endpoint(fname, inst_id):
+                    continue
 
-                    is_coupled = is_aux_coupled_device(fname)
-                    is_loopback = bool(loopback_name and (loopback_name in fname.lower() or fname.lower() in loopback_name))
+                is_coupled = is_aux_coupled_device(fname)
+                is_loopback = bool(loopback_name and (loopback_name in fname.lower() or fname.lower() in loopback_name))
 
-                    clean_endpoints.append({
-                        "name": fname,
-                        "instance_id": inst_id,
-                        "status": a.get("Status"),
-                        "present": bool(a.get("Present")),
-                        "is_aux_coupled": is_coupled,
-                        "hardware_note": HARDWARE_AUX_NOTE if is_coupled else None,
-                        "is_loopback_source": is_loopback
-                    })
+                clean_endpoints.append({
+                    "name": fname,
+                    "instance_id": inst_id,
+                    "status": a.get("Status"),
+                    "present": bool(a.get("Present")),
+                    "is_aux_coupled": is_coupled,
+                    "hardware_note": HARDWARE_AUX_NOTE if is_coupled else None,
+                    "is_loopback_source": is_loopback
+                })
 
+            with self.lock:
+                self.aux_status = aux_st
+                self.loopback_source = lb_src
                 self.audio_endpoints = clean_endpoints
 
-                # Map Bluetooth devices
-                parsed_bt = []
-                seen_names = set()
-                for b in bt_list:
-                    name = (b.get("FriendlyName") or "").strip()
-                    if not name or name in seen_names or "Avrcp" in name:
-                        continue
-                    seen_names.add(name)
+            # Map Bluetooth devices
+            parsed_bt = []
+            seen_names = set()
+            for b in bt_list:
+                name = (b.get("FriendlyName") or "").strip()
+                if not name or name in seen_names or "Avrcp" in name:
+                    continue
+                seen_names.add(name)
 
-                    inst_id = b.get("InstanceId", "")
+                inst_id = b.get("InstanceId", "")
 
-                    # Extract MAC address from instance id (e.g. BTHENUM\DEV_C82B6B2CC3CB...)
-                    mac = ""
-                    if "DEV_" in inst_id:
-                        parts = inst_id.split("DEV_")
-                        if len(parts) > 1:
-                            raw_mac = parts[1].split("\\")[0]
-                            if len(raw_mac) == 12:
-                                mac = ":".join(raw_mac[i:i+2] for i in range(0, 12, 2))
+                # Extract MAC address from instance id (e.g. BTHENUM\DEV_C82B6B2CC3CB...)
+                mac = ""
+                if "DEV_" in inst_id:
+                    parts = inst_id.split("DEV_")
+                    if len(parts) > 1:
+                        raw_mac = parts[1].split("\\")[0]
+                        if len(raw_mac) == 12:
+                            mac = ":".join(raw_mac[i:i+2] for i in range(0, 12, 2))
 
-                    # Match strictly to high-fidelity A2DP stereo playback endpoint
-                    endpoint_match = find_matching_a2dp_endpoint(name, self.audio_endpoints)
+                # Match strictly to high-fidelity A2DP stereo playback endpoint
+                endpoint_match = find_matching_a2dp_endpoint(name, self.audio_endpoints)
 
-                    # Genuine connection state: A Bluetooth audio device is connected IF AND ONLY IF
-                    # its playback AudioEndpoint is currently present and active in Windows CoreAudio!
-                    endpoint_active = bool(
-                        endpoint_match
-                        and endpoint_match.get("present")
-                        and endpoint_match.get("status") == "OK"
-                    )
-                    is_connected = endpoint_active
+                endpoint_active = bool(
+                    endpoint_match
+                    and endpoint_match.get("present") is True
+                    and endpoint_match.get("status") == "OK"
+                )
+                is_connected = endpoint_active
 
-                    # Battery lookup from Hands-Free AG battery registry
-                    battery = None
-                    if is_connected:
-                        for k, val in batteries.items():
-                            if name.lower() in k.lower() or k.lower() in name.lower():
-                                try:
-                                    battery = int(val)
-                                    break
-                                except (ValueError, TypeError):
-                                    pass
+                # Battery lookup from Hands-Free AG battery registry (only for active connected devices)
+                battery = None
+                if is_connected:
+                    for k, val in batteries.items():
+                        if name.lower() in k.lower() or k.lower() in name.lower():
+                            try:
+                                battery = int(val)
+                                break
+                            except (ValueError, TypeError):
+                                pass
 
-                    is_loopback = bool(endpoint_match and endpoint_match.get("is_loopback_source"))
+                is_loopback = bool(endpoint_match and endpoint_match.get("is_loopback_source"))
 
-                    parsed_bt.append({
-                        "name": name,
-                        "instance_id": inst_id,
-                        "mac_address": mac,
-                        "is_paired": True,
-                        "is_connected": is_connected,
-                        "has_audio_endpoint": bool(endpoint_match),
-                        "audio_endpoint_active": endpoint_active,
-                        "audio_endpoint_name": endpoint_match["name"] if endpoint_match else None,
-                        "battery_percent": battery,
-                        "status_text": "Connected" if is_connected else "Disconnected",
-                        "is_aux_coupled": False,
-                        "hardware_note": None,
-                        "is_loopback_source": is_loopback,
-                        "error": None
-                    })
+                parsed_bt.append({
+                    "name": name,
+                    "instance_id": inst_id,
+                    "mac_address": mac,
+                    "is_paired": True,
+                    "is_connected": is_connected,
+                    "has_audio_endpoint": bool(endpoint_match),
+                    "audio_endpoint_active": endpoint_active,
+                    "audio_endpoint_name": endpoint_match["name"] if endpoint_match else None,
+                    "battery_percent": battery,
+                    "status_text": "Connected" if is_connected else "Disconnected",
+                    "is_aux_coupled": False,
+                    "hardware_note": None,
+                    "is_loopback_source": is_loopback,
+                    "error": None
+                })
 
+            with self.lock:
                 self.paired_devices = parsed_bt
                 self._last_refresh = now
 
-            except Exception as e:
-                print(f"[BluetoothManager Error] Failed parsing JSON: {e}")
+        except Exception as e:
+            print(f"[BluetoothManager Error] Failed parsing JSON: {e}")
 
         return self.get_state()
 
@@ -571,15 +573,46 @@ class BluetoothManager:
 
     def get_state(self):
         """Returns the current snapshot of Bluetooth devices, audio endpoints, AUX status, and loopback source."""
-        return {
-            "paired_devices": self.paired_devices,
-            "discovered_devices": self.discovered_devices,
-            "is_scanning": self.is_scanning,
-            "audio_endpoints": self.audio_endpoints,
-            "aux_status": self.aux_status or check_aux_plugged_in(),
-            "loopback_source": self.loopback_source or get_loopback_source_info(),
-            "last_refresh": self._last_refresh
-        }
+        with self.lock:
+            # Active render endpoints must have Present=True and Status='OK'
+            active_render_names = [
+                (a.get("name") or "").lower()
+                for a in self.audio_endpoints
+                if a.get("present") and a.get("status") == "OK"
+            ]
+            validated_paired = []
+            for d in self.paired_devices:
+                dev_copy = dict(d)
+                # Physical connection check: MUST have active, present AudioEndpoint in Windows CoreAudio
+                ep_name = (dev_copy.get("audio_endpoint_name") or "").lower()
+                has_active_ep = False
+                if ep_name and any(ep_name in an or an in ep_name for an in active_render_names):
+                    has_active_ep = True
+                else:
+                    dev_name = dev_copy.get("name", "").strip().lower()
+                    if dev_name and any(dev_name in an for an in active_render_names):
+                        has_active_ep = True
+
+                if not has_active_ep:
+                    dev_copy["is_connected"] = False
+                    dev_copy["status_text"] = "Disconnected"
+                    dev_copy["audio_endpoint_active"] = False
+                else:
+                    dev_copy["is_connected"] = True
+                    dev_copy["status_text"] = "Connected"
+                    dev_copy["audio_endpoint_active"] = True
+
+                validated_paired.append(dev_copy)
+
+            return {
+                "paired_devices": validated_paired,
+                "discovered_devices": list(self.discovered_devices),
+                "is_scanning": self.is_scanning,
+                "audio_endpoints": list(self.audio_endpoints),
+                "aux_status": self.aux_status or check_aux_plugged_in(),
+                "loopback_source": self.loopback_source or get_loopback_source_info(),
+                "last_refresh": self._last_refresh
+            }
 
 
 bluetooth_mgr = BluetoothManager()
