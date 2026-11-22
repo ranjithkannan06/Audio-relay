@@ -1,0 +1,83 @@
+{
+  "timestamp": "2026-11-22T21:04:52.853501+00:00",
+  "filepath": "C:\\Users\\Ranjith\\AppData\\Local\\Temp\\test_synth_sim_7156.wav",
+  "samplerate": 48000,
+  "duration_sec": 4.0,
+  "pairs": [
+    {
+      "pulse_idx": 1,
+      "t_a_ms": 1010.0,
+      "t_b_ms": 1220.0208333333333,
+      "offset_ms": 210.02083333333326,
+      "signed_delta_ms": 210.02083333333326,
+      "lead": "Reference",
+      "lag": "Target 1 (2500 Hz)"
+    },
+    {
+      "pulse_idx": 2,
+      "t_a_ms": 2009.9999999999998,
+      "t_b_ms": 2220.0,
+      "offset_ms": 210.00000000000023,
+      "signed_delta_ms": 210.00000000000023,
+      "lead": "Reference",
+      "lag": "Target 1 (2500 Hz)"
+    }
+  ],
+  "measured_offset_ms": 210.01,
+  "mean_offset_ms": 210.01,
+  "stdev_offset_ms": 0.01,
+  "outliers_rejected": [],
+  "sync_state": "Noticeable echo (> 40 ms)",
+  "sync_color": "[NOTICEABLE ECHO / ASYNC]",
+  "sync_desc": "Severe slapback echo. Delay compensation required.",
+  "snr_db": 51.1,
+  "multi_targets": {
+    "Target 1 (2500 Hz)": {
+      "iterations": 2,
+      "valid_count": 2,
+      "raw_measurements": [
+        210.02,
+        210.0
+      ],
+      "valid_measurements": [
+        210.02,
+        210.0
+      ],
+      "outliers_rejected": [],
+      "mean_ms": 210.01,
+      "median_ms": 210.01,
+      "min_ms": 210.0,
+      "max_ms": 210.02,
+      "std_jitter_ms": 0.01,
+      "freq_hz": 2500.0,
+      "snr_db": 50.1,
+      "pairs": [
+        {
+          "pulse_idx": 1,
+          "t_a_ms": 1010.0,
+          "t_b_ms": 1220.0208333333333,
+          "offset_ms": 210.02083333333326,
+          "signed_delta_ms": 210.02083333333326,
+          "lead": "Reference",
+          "lag": "Target 1 (2500 Hz)"
+        },
+        {
+          "pulse_idx": 2,
+          "t_a_ms": 2009.9999999999998,
+          "t_b_ms": 2220.0,
+          "offset_ms": 210.00000000000023,
+          "signed_delta_ms": 210.00000000000023,
+          "lead": "Reference",
+          "lag": "Target 1 (2500 Hz)"
+        }
+      ]
+    }
+  },
+  "compensation_offsets": {
+    "Reference (Device A)": 210.0,
+    "Target 1 (2500 Hz)": 0.0
+  },
+  "slowest_device": "Target 1 (2500 Hz)",
+  "max_acoustic_latency_ms": 210.01,
+  "applied_status": {}
+}
