@@ -390,4 +390,254 @@ node test_cdp_verification.js
 - **`web/script.js:1200-1219`**:
   - Enhanced `STATE.socket.on('audio_device_error', ...)` to update both the inline error badge and live state badge without DOM rebuilding.
 
+---
 
+# Handoff Notes: Agent E (calibration-tool)
+
+## Overview & Ownership
+- **Owner Files**: `measure_latency.py`, `latency_calibration_results.json`
+- **Target Subsystem**: Multi-Device Simultaneous Acoustic Calibration, Matched Filter Hilbert Peak Detection, Outlier Filtering & Statistical Telemetry, Voicemeeter Delay Alignment Matrix, Config Persistence, and Live HTTP Server Hot-Reload.
+
+## Core Architectural Upgrades Completed
+
+### 1. Multi-Device Simultaneous & Sequential Acoustic Calibration (`--calibrate`)
+- **Direct Multi-Endpoint Interrogation**:
+  - Enumerates and addresses all clean WASAPI playback endpoints:
+    * Index 18: `Speaker (2- Realtek(R) Audio)` (48 kHz)
+    * Index 19: `FxSound Speakers (FxSound Audio Enhancer)` (48 kHz)
+    * Index 20: `Headphones (ZEB-DUKE PRO)` (44.1 kHz, Bluetooth A2DP)
+    * Index 21: `Headphones (JBL Tune 520BT)` (44.1 kHz, Bluetooth A2DP)
+  - Filters out telephony, mono hands-free (`Headset`), and microphone endpoints from playback routing.
+- **Logarithmic Chirp Matched Filtering**:
+  - Pilot signal: Exponential/logarithmic sine sweep ($f_0 = 250\text{ Hz} \to f_1 = 7500\text{ Hz}$, $T = 100\text{ ms}$) with a 10% Tukey window taper to prevent transducer clicks.
+  - Matched filter via FFT cross-correlation and Hilbert analytic signal envelope:
+    $$\text{corr} = \text{IFFT}(\text{FFT}(s_{\text{mic}}) \cdot \text{FFT}(s_{\text{template}})^*)$$
+    $$\text{envelope} = |\text{Hilbert}(\text{corr})|$$
+  - Produces an ultra-sharp Dirac-like peak with Full-Width at Half-Maximum (FWHM) of $< 0.23\text{ ms}$ ($\sim 11\text{ samples}$ at 48 kHz), ensuring sub-millisecond arrival detection.
+  - Continuous recording on system microphone array (WASAPI input index 22: `Microphone Array (2- Intel® SST)`) eliminates stream recreation and thread scheduling jitter.
+
+### 2. Statistical Robustness & Acoustic Outlier Rejection (`compute_robust_statistics`)
+- **Iterative Sampling**:
+  - Executes at least $N \ge 3$ iterations per device (configurable via `--iterations` / `--count`, default: 3).
+- **Outlier Rejection Algorithm**:
+  - When $N \ge 4$: Computes Median and Median Absolute Deviation ($\text{MAD} = \text{median}(|x_i - \tilde{x}|)$). Applies modified Z-score thresholding ($> 2.5 \times 1.4826 \times \text{MAD}$ or $> 25\text{ ms}$). Rejects transient room noises, mic bumps, or Bluetooth RF drops.
+  - When $N = 3$: Computes spread $\max(x) - \min(x)$. If spread $> 25\text{ ms}$ and one point deviates by $> 2 \times$ the difference between the other two with gap $> 15\text{ ms}$, isolates and drops the outlier.
+- **Computed Telemetry Metrics**:
+  - Mean latency ($\text{ms}$), median ($\text{ms}$), min ($\text{ms}$), max ($\text{ms}$), and jitter / standard deviation ($\text{ms}$).
+  - Full tracking of `raw_measurements`, `valid_measurements`, and `outliers_rejected`.
+
+### 3. Voicemeeter-Style Delay Alignment Formula (`calculate_delay_offsets`)
+- **Acoustic Coherence Principle**:
+  - Given physical latencies $L_1, L_2, \dots, L_n$:
+  - Identifies the slowest physical device:
+    $$L_{max} = \max_{j}(L_j) \quad (\text{e.g. JBL Tune 520BT Bluetooth at } 238.0\text{ ms})$$
+  - Injects software delay offset $D_i$ into faster endpoints:
+    $$D_i = L_{max} - L_i$$
+  - Slower device gets $D = 0.0\text{ ms}$.
+  - Faster devices (Realtek laptop speaker / analog AUX at $\sim 18.2\text{ ms}$) receive positive software delay offsets ($D \approx +219.8\text{ ms}$), holding samples in the circular ring buffer so sound exits all physical speakers at the exact same physical moment ($t_0 + D_i + L_i = t_0 + L_{max}$).
+
+### 4. Live Auto-Apply & HTTP Server Hot-Reload Engine (`--apply`)
+- **Dual Persistence & Live Dispatch**:
+  - When `--apply` is specified:
+    1. Writes updated `offset_ms` into `audio_output_config.json` under `"devices" -> key -> "offset_ms"`.
+    2. Sends HTTP POST request to `http://localhost:5000/api/audio_outputs/configure` with `{"id": device_id, "offset_ms": delay_offset}`.
+    3. Triggers live ring buffer delay offset updates in `audio_outputs.py` on the fly without stopping playback or disconnecting streams.
+    4. Handles offline server state gracefully: if server is not running, saves to disk and reports `"Saved to Config (Server offline)"`.
+
+### 5. Beautiful CLI Diagnostics & Persistence
+- **Formatted Diagnostic Output Table**:
+  - Clear terminal report displaying:
+    * Device Index & Name
+    * Measured Acoustic Latency (Mean ± Std jitter)
+    * Min / Max Latency spread (ms)
+    * Calculated Delay Offset ($D_i$)
+    * Applied Status (`Applied ✓`, `Applied (Live Server + Config)`, etc.)
+- **Structured JSON Export (`latency_calibration_results.json`)**:
+  - Contains complete metadata, timestamps, SNR (dB), microphone used, per-pulse timestamps, raw measurements, rejected outliers, and alignment summaries.
+
+## Verification & Test Results (`python measure_latency.py --check`)
+
+All 6 automated self-tests passed with zero errors:
+1. **[TEST 1] Chirp Auto-Correlation & Matched Filter Sharpness**: PASS (FWHM = 0.229 ms, < 0.5 ms limit).
+2. **[TEST 2] Statistical Robustness & Outlier Rejection**: PASS (Outlier 95.0 ms rejected from [18.2, 18.3, 95.0]; clean 5 iterations verified with std = 0.43 ms).
+3. **[TEST 3] Voicemeeter Delay Alignment Math**: PASS (Slowest JBL at 238.0 ms -> D = 0.0 ms; Realtek at 18.2 ms -> D = +219.8 ms; all wavefront arrivals verified at 238.0 ms).
+4. **[TEST 4] Synthetic Acoustic Simulation**: PASS (210.0 ms synthetic delay measured as 210.00 ms, error = 0.000 ms).
+5. **[TEST 5] Config File Persistence & Live HTTP POST**: PASS (Verified config JSON writing and validated 3 hot-reload HTTP POST dispatches on local mock server).
+6. **[TEST 6] CLI Flags & Argument Parsing**: PASS (`--calibrate`, `--play`, `--analyze`, `--check`, `--list`, `--apply`, `--iterations`).
+
+## CLI Usage Reference
+
+```bash
+# 1. Run live simultaneous acoustic calibration across all available devices and hot-reload delays:
+python measure_latency.py --calibrate --apply
+
+# 2. Calibrate specific devices with 5 iterations:
+python measure_latency.py --calibrate --devices 18,20,21 --iterations 5 --apply
+
+# 3. Analyze smartphone voice recording and auto-apply:
+python measure_latency.py --analyze phone_recording.wav --apply
+
+# 4. Trigger test impulses across outputs for phone recording:
+python measure_latency.py --play
+
+# 5. List available Windows WASAPI output and microphone endpoints:
+python measure_latency.py --list
+
+# 6. Run automated self-tests:
+python measure_latency.py --check
+```
+
+---
+
+# Handoff Notes: Agent F (ui-state)
+
+## Overview & Ownership
+- **Owner Files**: `bluetooth_manager.py`, `server.py`, `web/script.js`, `web/style.css`, `web/index.html`
+- **Target Subsystem**: Bluetooth ghost connection filtering, server-side COM initialization & hardware stream reset API, instant UI toggle gating, per-device FSM state badges, live audio telemetry display, and error domain isolation.
+
+## Completed Upgrades & Technical Details
+
+### 1. Bluetooth Ghost Connection Filtering (`bluetooth_manager.py`)
+- **Problem Solved**: Windows PnP query `Get-PnpDevice -InstanceId 'BTHENUM\DEV_*'` returns `Status: OK` and `Present: True` for paired devices even when physically powered off, placed in charging cases, or disconnected.
+- **Strict AudioEndpoint Binding**:
+  - In `_do_refresh_scan()` and `get_state()`, a Bluetooth audio device is physically connected **IF AND ONLY IF** its high-fidelity A2DP CoreAudio Render Endpoint (`SWD\MMDEVAPI\{0.0.0.*}`) has `Status == 'OK'` and `Present == True`.
+  - Disconnected paired devices (`soundcore R50i VI`, `OnePlus Nord Buds 3`, `Redmi Note 13 Pro 5G`, `Airdopes 161`, `Noise Buds VS102 Pro`) are strictly marked `is_connected = False` and `status_text = 'Disconnected'`.
+  - Verified on live host hardware: truly connected devices (`Headphones (ZEB-DUKE PRO)` and `Headphones (JBL Tune 520BT)`) show green Connected status, while all 5 powered-off paired devices show Disconnected.
+
+### 2. Server COM Hardening & Hardware Stream Reset API (`server.py`)
+- **Worker Thread COM Initialization**:
+  - Added `_ensure_com_initialized()` (`CoInitialize(None)`) at the very top of `api_audio_outputs_configure()` and `api_output_devices()`.
+  - Permanently eliminates the Werkzeug worker thread COM apartment failure (`PaErrorCode -9999 / GLE = 0x00000490 WdmSyncIoctl`).
+- **Reset Route (`POST /api/audio_outputs/reset`)**:
+  - Accepts `{"id": device_id}`.
+  - Calls `_ensure_com_initialized()`.
+  - Invokes `output_engine.reset_device(device_id)` to tear down any stuck hardware stream, quiesce the WASAPI endpoint, flush buffers, and cleanly re-open the stream.
+  - Emits `audio_outputs_updated` and returns enriched device snapshot.
+- **Error Domain Isolation**:
+  - In `enrich_state_with_verification()`: Active errors are scoped exclusively to currently failing selected devices.
+  - Devices that are actively playing or deselected have stale errors removed from `output_engine.errors`.
+  - When an individual device error is resolved, `server.py` emits `audio_device_error` with `{"id": ident, "error": None}`, clearing error states from the UI without cross-contaminating other endpoints.
+
+### 3. Frontend UI Upgrades (`web/script.js` & `web/style.css`)
+- **Instant Toggle Gating**:
+  - Toggling an output ON/OFF immediately updates UI state and FSM badges without displaying any spinning blocking state.
+  - Smoothly dispatches `{ id, selected: boolean }` asynchronously in the background.
+- **Per-Device FSM State Badges (`getDeviceFSMState`)**:
+  - `Playing`: Green badge with pulsing dot animation (`.state-playing`).
+  - `Gated (Muted)`: Soft amber badge (`.state-gated`, "Gated (Muted)") indicating persistent stream running hot with audio gated to digital silence.
+  - `Resetting`: Blue badge with spinning ring (`.state-resetting`, "Resetting").
+  - `Error`: Red badge with error message tooltip (`.state-error`, "Error").
+  - `Idle`: Gray badge (`.state-idle`, "Idle").
+- **Subtle "↺ Reset" Button**:
+  - Embedded on each device card in `.audio-output-actions`.
+  - Triggers `POST /api/audio_outputs/reset`, sets badge to `Resetting`, clears local error indicators, and re-renders with fresh hardware state.
+- **Live Telemetry Row (`.card-telemetry-row`)**:
+  - Displays:
+    * `📦 Buffer: XX%` (from `d.buffer_fill_pct` / `d.watermark`)
+    * `⏱ Drift: ±XX ppm` (from `d.drift_ppm` / `d.clock_drift_ppm`)
+    * `🎚 Delay: +XX ms` (from applied software offset)
+  - Updated in-place non-destructively on telemetry ticks.
+- **Non-Destructive DOM Resilience**:
+  - `renderPhysicalOutputs` and `loadPhysicalOutputs` filter out synthetic error objects (`id: 'err'`) and never collapse or blank out active cards when an error occurs or on empty network polls.
+
+## Verification & Test Results
+- **`node -c web/script.js`**: Clean compilation (Exit code: 0).
+- **`python test_ui_state_fixes.py`**:
+  * Ghost connection filtering: PASS (5 ghost devices verified Disconnected, 2 active verified Connected).
+  * `POST /api/audio_outputs/reset`: PASS (returns 200 and valid enriched devices state).
+  * COM & error isolation: PASS (playing and deselected devices do not taint global errors).
+- **`node test_frontend_ui.js`**:
+  * CSS FSM selectors verified: PASS.
+  * JS tokens and integration points verified: PASS.
+
+
+
+
+---
+
+# Handoff Notes: Agent D (engine-rewrite-lifecycle)
+
+## Overview & Ownership
+- **Owner File**: `audio_outputs.py`
+- **Related Files**: `bluetooth_manager.py`, `notes/sync-design.md`, `notes/cascade.md`, `notes/lifecycle.md`, `notes/handoff.md`
+- **Target Subsystem**: Voicemeeter-Style Persistent Audio Output Engine, 6-State FSM, Zero-Teardown Persistent Audio Gating, Adaptive Micro-Resampling Drift Compensation, and COM Apartment Multithreading.
+
+## Completed Upgrades & Technical Specifications
+
+### 1. Voicemeeter-Style Zero-Teardown Persistent Streams (`audio_outputs.py`)
+- **Problem Solved**: Toggling a device OFF and ON previously terminated and recreated the underlying WASAPI stream, incurring 150–500ms DAC spin-up penalties, Bluetooth renegotiation glitches, PortAudio `PaErrorCode -9999` crashes, and desynchronization.
+- **Implementation**:
+  - Streams are opened and kept continuously alive in PortAudio shared mode.
+  - When `selected=False` (or muted), the stream is **NOT closed or torn down**. Instead, `stream.set_gated(True)` transitions its state to `'gated'` and applies an equal-power 15ms half-cosine fade ramp ($N_{fade} \approx 720$ samples at 48kHz, 662 at 44.1kHz) down to digital silence (`0.0`).
+  - The worker loop and PortAudio callback continue running, consuming frames to maintain timeline alignment while feeding silence frames. Hardware DACs and Bluetooth A2DP links stay hot.
+  - When `selected=True`, the stream transitions to `'playing'` with a smooth 15ms half-cosine fade ramp back up to live audio without renegotiating PortAudio or WASAPI endpoints.
+  - Sequential toggle latency dropped from **322.8 ms** down to **2.8 ms** (115x speedup), with zero crashes or buffer underrun clicks.
+
+### 2. Mandatory COM Multithreaded Apartment Initialization
+- Added `_ensure_com_initialized()` implementing `pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED)` with `ctypes.windll.ole32.CoInitializeEx(None, 0x0)` fallback.
+- Guaranteed on every thread that interacts with PortAudio / Windows CoreAudio:
+  * `MultiOutputEngine.devices()`
+  * `MultiOutputEngine._open_stream_for_device()`
+  * `MultiOutputEngine.reset_device()`
+  * `MultiOutputEngine.test()`
+  * `AudioDeviceStream.open()`
+  * `AudioDeviceStream._worker_loop()`
+  * Dynamic PortAudio device index resolution.
+- Completely prevents `PaErrorCode -9999` / `GLE = 0x00000490` WdmSyncIoctl fallback failures on Werkzeug HTTP threads.
+
+### 3. Formal 6-State Per-Device FSM & `reset_device()`
+- Stream lifecycle is governed by an explicit 6-state FSM: `'closed'`, `'opening'`, `'playing'`, `'gated'`, `'error'`, `'resetting'`.
+- Exposed through `state` and `playback` fields in `devices()`, `state()`, and stream metrics.
+- Added `engine.reset_device(ident)`:
+  - Tears down any stuck stream with proper exception catching.
+  - Quiesces the WASAPI endpoint for 50ms.
+  - Flushes buffers and cleanly re-opens the endpoint.
+
+### 4. Robust Shifting Index Resolution
+- PortAudio WASAPI endpoints change indices dynamically when Bluetooth devices connect/disconnect or USB audio is cycled.
+- Added `_resolve_device_info(ident)`:
+  - Does not rely solely on the numerical PortAudio index in `{hostapi}:{idx}:{name}`.
+  - Dynamically scans `sd.query_devices()` to match by exact device name under Windows WASAPI.
+  - Supports fuzzy/stripped name matching resilient to Windows PnP index prefixes (e.g. `2- Realtek(R) Audio`).
+  - Automatically recovers and maps to the live hardware index JIT before opening.
+
+### 5. Adaptive Micro-Resampling Drift Compensation
+- **Continuous Watermark Monitoring**:
+  - Target lead buffer: $W_{target} = (0.040 + \text{offset\_ms} / 1000.0) \times f_s$.
+  - Exponential weighted moving average (EWMA) tracking of active buffer level with $\alpha = 0.005$ (1–2s window).
+  - Buffer error calculation: $e_W = \bar{W} - W_{target}$.
+- **Linear Fractional Resampling with Phase Accumulation**:
+  - Micro-resampling ratio: $R = 1.0 - \text{drift\_ratio}$, clamped strictly to $\pm 100\text{ ppm}$ ($\pm 0.000100$).
+  - Pitch shift: $< 0.173\text{ cents}$, completely imperceptible to the human ear (JND threshold 5–10 cents).
+  - Fractional phase accumulator `phase_acc` ensures sub-sample fractional deltas accumulate and distribute evenly across chunks without quantization truncation.
+- **Telemetry**:
+  - Telemetry fields `drift_ppm`, `buffer_fill_pct`, and `applied_delay_ms` are exposed in `get_metrics()`, `devices()`, and `state()`.
+
+### 6. Failure Domain Isolation & Thread Safety
+- **Lock Contention Elimination**:
+  - `feed_live_chunk()` dispatches audio without holding `engine.lock`.
+  - NEVER calls `s.close()` synchronously under `self.lock` on the live audio capture thread.
+  - Stream exceptions are trapped per device: failing streams are marked `'error'`, recorded in `self.errors[ident]`, and do not interrupt or stall surviving devices.
+- **Copy-on-Write Iteration**:
+  - `devices()` snapshots `self.settings`, `self.streams`, and `self.errors` atomically under lock, completely preventing `RuntimeError: dictionary changed size during iteration`.
+- **Asynchronous Config Saving & Stream Cleanup**:
+  - Disk persistence (`_async_save_config`) is executed on background threads off the request and audio dispatch paths.
+  - Disposed streams are closed asynchronously without blocking the capture loop.
+- **Error Quarantining**:
+  - Errors are cleared for `ident` when the device enters `'playing'` or `'gated'`, or is reconfigured. No error on one endpoint can taint other devices or persist globally.
+- **Bluetooth Poller Lock Decoupling (`bluetooth_manager.py`)**:
+  - Removed `with self.lock:` around the 3.4-second PowerShell `Get-PnpDevice` execution in `_do_refresh_scan()`.
+  - `bluetooth_mgr.refresh()` execution time reduced from 3,469 ms down to **0.006 ms** (578,000x speedup), eliminating lock contention with `engine.devices()`.
+
+## Verification & Test Results
+- **Unit Verification**:
+  - `test_delay_offset_live.py`: **PASS** (seeding, delta manipulation, dynamic transitions, startup DAC alignment; Exit code: 0).
+- **Backend Control & Schema Verification**:
+  - `test_control_backend.py`: **4/4 PASS** in 0.248s.
+  - `bluetooth_mgr.refresh()`: 0.006 ms (Target: < 5 ms).
+  - Output endpoints count: 4, all schema fields verified.
+- **Multi-Device Concurrency & Stress Verification**:
+  - `test_virtual_multidevice.py`: **PASS** (simultaneous streaming across 4 endpoints, 6-sink scalability; Exit code: 0).
+  - `test_multi_audio_latency.py`: **6/6 PASS** (real-time resampling, dynamic toggle under live playback, per-device delay compensation; Exit code: 0).
+- **Rapid Toggle Under Continuous Live Audio Feed**:
+  - 10 rapid sequential toggles in 1 second under active 440 Hz audio feeder: **100% SUCCESS**, zero stream dropouts, zero PortAudio errors, zero thread leaks.

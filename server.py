@@ -281,6 +281,8 @@ def enrich_state_with_verification(state_dict):
         return state_dict
     v_map = load_diag_verification()
     devices = state_dict.get("devices", [])
+    active_errors = {}
+
     for d in devices:
         if not isinstance(d, dict):
             continue
@@ -300,14 +302,26 @@ def enrich_state_with_verification(state_dict):
             d["audible"] = False
             d["verification_status"] = "unverified"
 
-        # Populate exact error message from output_engine.errors if present
-        if not d.get("error") and d_id in output_engine.errors:
-            d["error"] = output_engine.errors[d_id]
-        d["last_error"] = d.get("error")
+        is_playing = bool(d.get("state") == "playing" or d.get("playback") == "playing" or d.get("is_active"))
+        is_selected = bool(d.get("selected", d.get("enabled", False)))
+
+        # Clean up stale errors in output_engine for devices that are actively playing
+        if is_playing and d_id in output_engine.errors:
+            output_engine.errors.pop(d_id, None)
+
+        # Only report active errors for currently failing devices (selected and failed to play)
+        dev_err = d.get("error") or output_engine.errors.get(d_id)
+        if dev_err and not is_playing and is_selected:
+            active_errors[d_id] = dev_err
+            d["error"] = dev_err
+            d["last_error"] = dev_err
+        else:
+            d["error"] = None
+            d["last_error"] = None
 
         # Guarantee standard push event snapshot fields
         if "enabled" not in d:
-            d["enabled"] = bool(d.get("selected", False))
+            d["enabled"] = is_selected
         if "mute" not in d:
             d["mute"] = bool(d.get("muted", False))
         if "offset_ms" not in d:
@@ -318,31 +332,75 @@ def enrich_state_with_verification(state_dict):
             d["underruns"] = int(d.get("underruns", 0))
 
     state_dict["verification"] = v_map
-    state_dict["errors"] = output_engine.errors
+    state_dict["errors"] = active_errors
     return state_dict
 
 @app.route("/api/audio_outputs", methods=["GET", "POST"])
 @app.route("/api/output_devices", methods=["GET", "POST"])
 def api_output_devices():
+    _ensure_com_initialized()
     if request.method == "GET":
         return jsonify(enrich_state_with_verification(output_engine.state()))
     body = request.get_json(silent=True) or {}
     st = output_engine.configure(body)
-    ident = body.get("id")
-    if ident and ident in output_engine.errors:
-        socketio.emit("audio_device_error", {"id": ident, "error": output_engine.errors[ident]})
     enriched = enrich_state_with_verification(st)
+    ident = body.get("id")
+    active_errs = enriched.get("errors", {})
+    if ident:
+        if ident in active_errs:
+            socketio.emit("audio_device_error", {"id": ident, "error": active_errs[ident]})
+        else:
+            socketio.emit("audio_device_error", {"id": ident, "error": None})
     socketio.emit("audio_outputs_updated", enriched)
     return jsonify(enriched)
 
 @app.route("/api/audio_outputs/configure", methods=["POST"])
 def api_audio_outputs_configure():
+    _ensure_com_initialized()
     body = request.get_json(silent=True) or {}
     st = output_engine.configure(body)
-    ident = body.get("id")
-    if ident and ident in output_engine.errors:
-        socketio.emit("audio_device_error", {"id": ident, "error": output_engine.errors[ident]})
     enriched = enrich_state_with_verification(st)
+    ident = body.get("id")
+    active_errs = enriched.get("errors", {})
+    if ident:
+        if ident in active_errs:
+            socketio.emit("audio_device_error", {"id": ident, "error": active_errs[ident]})
+        else:
+            socketio.emit("audio_device_error", {"id": ident, "error": None})
+    socketio.emit("audio_outputs_updated", enriched)
+    return jsonify(enriched)
+
+@app.route("/api/audio_outputs/reset", methods=["POST"])
+def api_audio_outputs_reset():
+    _ensure_com_initialized()
+    body = request.get_json(silent=True) or {}
+    device_id = body.get("id") or body.get("device_id")
+    if not device_id:
+        return jsonify({"success": False, "error": "Missing device id"}), 400
+
+    if hasattr(output_engine, "reset_device"):
+        output_engine.reset_device(device_id)
+    else:
+        # Fallback device reset
+        output_engine.errors.pop(device_id, None)
+        with output_engine.lock:
+            s = output_engine.streams.pop(device_id, None)
+        if s:
+            try:
+                s.close()
+            except Exception:
+                pass
+        if output_engine.is_live_routing or output_engine.is_file_playing:
+            output_engine._open_stream_for_device(device_id)
+
+    st = output_engine.state()
+    enriched = enrich_state_with_verification(st)
+    active_errs = enriched.get("errors", {})
+    if device_id in active_errs:
+        socketio.emit("audio_device_error", {"id": device_id, "error": active_errs[device_id]})
+    else:
+        socketio.emit("audio_device_error", {"id": device_id, "error": None})
+
     socketio.emit("audio_outputs_updated", enriched)
     return jsonify(enriched)
 
