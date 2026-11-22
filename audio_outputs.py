@@ -3,9 +3,19 @@ Real Windows Output Endpoint Enumeration, Multi-Output Routing & Latency Engine.
 Supports simultaneous playback to multiple Bluetooth, USB, and Analog endpoints
 with per-device resampling, independent FIFO buffers, underrun monitoring,
 clock drift tracking, and real-time millisecond latency measurement.
+
+Features:
+- Voicemeeter-Style Persistent Zero-Teardown WASAPI Streams
+- 6-State Per-Device FSM (closed, opening, playing, gated, error, resetting)
+- 15ms Equal-Power Half-Cosine Gating & Un-gating Fade Ramps
+- Mandatory COM (CoInitializeEx Multithreaded) initialization on all PortAudio threads
+- Resilient Device Identity Resolution (resilient against shifting PortAudio array indices)
+- Continuous Watermark Monitoring & Micro-Resampling Drift Compensation (+/- 100 ppm)
+- Strict Error Isolation: per-device error domain, lock-free dispatch, no synchronous teardown
 """
 
 import os
+import sys
 import time
 import json
 import collections
@@ -14,10 +24,37 @@ import queue
 import numpy as np
 import sounddevice as sd
 import soundfile as sf
-from bluetooth_manager import bluetooth_mgr, is_clean_playback_endpoint, is_aux_coupled_device, HARDWARE_AUX_NOTE
+from bluetooth_manager import (
+    bluetooth_mgr,
+    is_clean_playback_endpoint,
+    is_aux_coupled_device,
+    HARDWARE_AUX_NOTE
+)
+
+def _ensure_com_initialized():
+    """Initializes COM for the calling thread if on Windows (multithreaded apartment)."""
+    if os.name == "nt":
+        try:
+            import pythoncom
+            pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED)
+        except Exception:
+            try:
+                import ctypes
+                # 0x0 = COINIT_MULTITHREADED, 0x2 = COINIT_APARTMENTTHREADED
+                ctypes.windll.ole32.CoInitializeEx(None, 0x0)
+            except Exception:
+                try:
+                    import ctypes
+                    ctypes.windll.ole32.CoInitialize(None)
+                except Exception:
+                    pass
+
 
 class AudioDeviceStream:
-    """Manages an independent WASAPI output stream with its own buffer, gain, and latency tracking."""
+    """
+    Manages an independent WASAPI output stream with its own buffer, gain,
+    6-state FSM, zero-teardown gating, and micro-resampling drift compensation.
+    """
     def __init__(self, ident, device_idx, name, host_api, target_samplerate, channels, cfg, master_gain_fn):
         self.ident = ident
         self.device_idx = device_idx
@@ -27,6 +64,17 @@ class AudioDeviceStream:
         self.channels = min(2, max(1, int(channels)))
         self.cfg = dict(cfg) if cfg else {}
         self.master_gain_fn = master_gain_fn
+
+        # 6-State FSM: 'closed', 'opening', 'playing', 'gated', 'error', 'resetting'
+        self.fsm_state = "closed"
+        self._is_active = False
+
+        # Zero-teardown persistent gating state & 15ms half-cosine fade ramp
+        # 15ms at target_samplerate (e.g. 720 samples at 48kHz, 662 at 44.1kHz)
+        self.fade_len = max(64, int(round(0.015 * self.target_samplerate)))
+        self.fade_mode = "none"  # "none", "fading_in", "fading_out"
+        self.fade_pos = 0
+        self.target_gated = not bool(self.cfg.get("selected", True))
 
         self.stream = None
         self.lock = threading.Lock()
@@ -50,14 +98,70 @@ class AudioDeviceStream:
         self.underrun_count = 0
         self.overrun_count = 0
         self.rolling_latency = collections.deque(maxlen=60)
-        self.is_active = False
         self.has_started_audio = False
         self.has_aligned_startup = False
         self.last_error = None
 
         # Delay compensation state (0 to 500 ms)
         self.offset_ms = 0.0
+
+        # Micro-Resampling Drift Compensation
+        self.alpha_drift = 0.005
+        self.ewma_fill = 0.0
+        self.phase_acc = 0.0
+        self.drift_ppm = 0.0
+        self.buffer_fill_pct = 100.0
+
         self._update_offset(self.cfg.get("offset_ms", 0.0))
+
+    @property
+    def delay_frames_remaining(self):
+        """Returns the number of delay offset frames corresponding to offset_ms."""
+        return int(round((self.offset_ms / 1000.0) * self.target_samplerate))
+
+    @property
+    def is_active(self):
+        """Returns True if the stream is running (playing or gated)."""
+        return self.fsm_state in ("playing", "gated") and (self._is_active or self.stream is not None)
+
+    @is_active.setter
+    def is_active(self, val):
+        self._is_active = bool(val)
+        if val:
+            if self.fsm_state not in ("playing", "gated"):
+                self.fsm_state = "playing"
+        else:
+            if self.fsm_state in ("playing", "gated"):
+                self.fsm_state = "closed"
+
+    def set_gated(self, gated: bool):
+        """
+        Transitions the stream between 'playing' and 'gated' states using a smooth
+        15ms half-cosine fade ramp without tearing down the underlying WASAPI stream.
+        """
+        with self.lock:
+            self.target_gated = bool(gated)
+            if self.fsm_state in ("closed", "error", "resetting"):
+                return
+
+            if self.target_gated:
+                # Transition to GATED (fade out)
+                if self.fsm_state == "playing":
+                    if self.fade_mode == "fading_in":
+                        self.fade_pos = max(0, self.fade_len - self.fade_pos)
+                    else:
+                        self.fade_pos = 0
+                    self.fade_mode = "fading_out"
+                self.fsm_state = "gated"
+            else:
+                # Transition to PLAYING (fade in)
+                if self.fsm_state == "gated":
+                    if self.fade_mode == "fading_out":
+                        self.fade_pos = max(0, self.fade_len - self.fade_pos)
+                    else:
+                        self.fade_pos = 0
+                    self.fade_mode = "fading_in"
+                self.fsm_state = "playing"
 
     def _update_offset(self, offset_ms):
         """Updates delay compensation offset (clamped to 0-500 ms) incrementally via buffer delta."""
@@ -98,7 +202,8 @@ class AudioDeviceStream:
                 self.buffer_latency_ms = (total_active / self.target_samplerate) * 1000.0
 
     def _worker_loop(self):
-        """Dedicated per-device worker thread for resampling and staging frames."""
+        """Dedicated per-device worker thread for resampling, drift steering, and staging frames."""
+        _ensure_com_initialized()
         while not self.stop_worker.is_set():
             try:
                 item = self.in_queue.get(timeout=0.05)
@@ -120,11 +225,33 @@ class AudioDeviceStream:
                         self.in_queue_frames = max(0, self.in_queue_frames - frames_target)
                     continue
 
-                # Resample if device native rate differs from source rate
-                if int(source_rate) != self.target_samplerate:
-                    target_frames = int(round(in_frames * (self.target_samplerate / float(source_rate))))
-                    if target_frames > 0:
-                        idx = np.linspace(0, in_frames - 1, target_frames)
+                # Continuous Watermark Tracking & Adaptive Micro-Resampling
+                with self.lock:
+                    total_active = self.total_buffered_frames + self.in_queue_frames
+
+                # Target watermark in frames: (40ms baseline safety lead + calibrated offset_ms)
+                target_watermark = (0.040 + (self.offset_ms / 1000.0)) * self.target_samplerate
+                self.ewma_fill = self.alpha_drift * total_active + (1.0 - self.alpha_drift) * self.ewma_fill
+                err_frames = self.ewma_fill - target_watermark
+
+                # Proportional correction strictly clamped to +/- 100 ppm (+/- 0.000100)
+                drift_ratio = np.clip(err_frames / (self.target_samplerate * 2.0), -0.000100, 0.000100)
+                self.drift_ppm = float(drift_ratio * 1000000.0)
+                self.buffer_fill_pct = float(min(200.0, max(0.0, (total_active / max(1.0, target_watermark)) * 100.0)))
+
+                # Sample rate conversion combined with micro-resampling ratio
+                base_ratio = self.target_samplerate / float(source_rate)
+                # When buffer error > 0 (buffer trending high), drift_ratio > 0.
+                # Slightly fewer samples are output (eff_ratio < base_ratio) to drain buffer back to target.
+                eff_ratio = base_ratio * (1.0 - drift_ratio)
+
+                ideal_out_frames = in_frames * eff_ratio + self.phase_acc
+                out_frames = int(round(ideal_out_frames))
+                self.phase_acc = ideal_out_frames - out_frames
+
+                if out_frames > 0:
+                    if out_frames != in_frames or int(source_rate) != self.target_samplerate:
+                        idx = np.linspace(0, in_frames - 1, out_frames)
                         if float32_data.shape[1] > 1:
                             resampled = np.column_stack([
                                 np.interp(idx, np.arange(in_frames), float32_data[:, 0]),
@@ -134,15 +261,15 @@ class AudioDeviceStream:
                             mono = np.interp(idx, np.arange(in_frames), float32_data[:, 0]).astype(np.float32)
                             resampled = np.column_stack([mono, mono])
                     else:
-                        with self.lock:
-                            self.in_queue_frames = max(0, self.in_queue_frames - frames_target)
-                        continue
+                        resampled = float32_data
                 else:
-                    resampled = float32_data
+                    with self.lock:
+                        self.in_queue_frames = max(0, self.in_queue_frames - frames_target)
+                    continue
 
                 with self.lock:
                     self.in_queue_frames = max(0, self.in_queue_frames - frames_target)
-                    # Overrun check: if queue too large, drop oldest frames to prevent stale audio & drift
+                    # Overrun protection: if buffer exceeds capacity, drop oldest frames
                     if self.total_buffered_frames + len(resampled) > self.max_buffered_frames:
                         self.overrun_count += 1
                         while self.buffer and (self.total_buffered_frames + len(resampled) > self.max_buffered_frames):
@@ -156,16 +283,20 @@ class AudioDeviceStream:
 
             except Exception as e:
                 self.last_error = str(e)
+                self.fsm_state = "error"
 
     def open(self):
         """Opens PortAudio WASAPI OutputStream for this physical endpoint and starts worker thread."""
+        _ensure_com_initialized()
         try:
+            self.fsm_state = "opening"
             self.stop_worker.clear()
             while not self.in_queue.empty():
                 try:
                     self.in_queue.get_nowait()
                 except queue.Empty:
                     break
+
             with self.lock:
                 self.in_queue_frames = 0
                 self.buffer.clear()
@@ -176,6 +307,11 @@ class AudioDeviceStream:
                     self.total_buffered_frames = seed_frames
                 else:
                     self.total_buffered_frames = 0
+
+                self.ewma_fill = float(self.total_buffered_frames)
+                self.phase_acc = 0.0
+                self.drift_ppm = 0.0
+                self.buffer_fill_pct = 100.0
 
             self.worker_thread = threading.Thread(
                 target=self._worker_loop,
@@ -192,16 +328,14 @@ class AudioDeviceStream:
                             self.underrun_count += 1
 
                     # Hardware DAC Spin-Up Alignment:
-                    # If a device took a long time to wake its hardware DAC (e.g. Realtek SST takes ~500ms from D3 to D0),
-                    # trim the stale accumulated startup backlog so all devices start playback aligned!
-                    # Lead buffer target strictly includes self.offset_ms so intentional delay offsets are NOT discarded!
+                    # If hardware DAC took time to wake (e.g. Realtek D3 to D0), trim stale backlog
+                    # Target lead buffer strictly includes self.offset_ms so calibrated offsets are preserved!
                     if not self.has_aligned_startup and self.total_buffered_frames > 0:
                         self.has_aligned_startup = True
                         base_lead_frames = int(0.040 * self.target_samplerate)  # 40ms healthy lead buffer
                         offset_lead_frames = int(round((self.offset_ms / 1000.0) * self.target_samplerate))
                         target_start_frames = base_lead_frames + offset_lead_frames
                         with self.lock:
-                            # Clear any stale backlog that accumulated in in_queue during DAC spin-up
                             while not self.in_queue.empty():
                                 try:
                                     self.in_queue.get_nowait()
@@ -232,8 +366,6 @@ class AudioDeviceStream:
                         self.jitter_ms = self.jitter_ms + (jitter_diff - self.jitter_ms) / 16.0
                     self.last_callback_time = now
 
-                    dest = outdata
-
                     needed = frames
                     filled = 0
                     temp_chunks = []
@@ -259,15 +391,61 @@ class AudioDeviceStream:
                         master_vol, master_muted = self.master_gain_fn()
                         vol = float(self.cfg.get("volume", 0.8))
                         muted = bool(self.cfg.get("muted", False)) or master_muted
-                        gain = 0.0 if muted else (master_vol * vol)
+                        base_gain = 0.0 if muted else (master_vol * vol)
 
                         if assembled.shape[1] < self.channels:
                             assembled = np.repeat(assembled, self.channels, axis=1)
-                        dest[:filled] = assembled[:, :self.channels] * gain
+                        assembled = assembled[:, :self.channels]
+
+                        with self.lock:
+                            current_state = self.fsm_state
+                            fade_m = self.fade_mode
+                            f_pos = self.fade_pos
+                            f_len = self.fade_len
+
+                        # Zero-Teardown Persistent Audio Gating:
+                        if current_state == "gated" and fade_m == "none":
+                            outdata[:filled].fill(0.0)
+                        elif fade_m == "fading_out":
+                            p_end = f_pos + filled
+                            p_arr = np.arange(f_pos, p_end, dtype=np.float32)
+                            p_clamped = np.clip(p_arr, 0, f_len)
+                            gains = 0.5 * (1.0 + np.cos(np.pi * p_clamped / float(f_len)))
+                            gains[p_arr >= f_len] = 0.0
+                            with self.lock:
+                                if p_end >= f_len:
+                                    self.fsm_state = "gated"
+                                    self.fade_mode = "none"
+                                    self.fade_pos = f_len
+                                else:
+                                    self.fade_pos = p_end
+                            outdata[:filled] = assembled * (base_gain * gains[:, np.newaxis])
+                        elif fade_m == "fading_in":
+                            p_end = f_pos + filled
+                            p_arr = np.arange(f_pos, p_end, dtype=np.float32)
+                            p_clamped = np.clip(p_arr, 0, f_len)
+                            gains = 0.5 * (1.0 - np.cos(np.pi * p_clamped / float(f_len)))
+                            gains[p_arr >= f_len] = 1.0
+                            with self.lock:
+                                if p_end >= f_len:
+                                    self.fsm_state = "playing"
+                                    self.fade_mode = "none"
+                                    self.fade_pos = f_len
+                                else:
+                                    self.fade_pos = p_end
+                            outdata[:filled] = assembled * (base_gain * gains[:, np.newaxis])
+                        else:
+                            # Standard active playback
+                            outdata[:filled] = assembled * base_gain
 
                     if filled < needed:
-                        dest[filled:].fill(0)
-                        if self.has_started_audio:
+                        outdata[filled:].fill(0.0)
+                        if self.fade_mode != "none":
+                            with self.lock:
+                                self.fade_pos = min(self.fade_len, self.fade_pos + (needed - filled))
+                                if self.fade_pos >= self.fade_len:
+                                    self.fade_mode = "none"
+                        if self.has_started_audio and self.fsm_state == "playing":
                             self.underrun_count += 1
 
                     instant_total = self.capture_latency_ms + self.proc_latency_ms + self.buffer_latency_ms + self.driver_latency_ms
@@ -278,6 +456,7 @@ class AudioDeviceStream:
                     self.rolling_latency.append(instant_total)
                 except Exception as e:
                     self.last_error = f"Callback error: {e}"
+                    self.fsm_state = "error"
                     outdata.fill(0)
 
             prof = self.cfg.get("profile", "balanced")
@@ -301,14 +480,27 @@ class AudioDeviceStream:
             )
             self.stream.start()
             self.driver_latency_ms = float(self.stream.latency * 1000.0) if self.stream.latency else 20.0
-            self.is_active = True
+            self._is_active = True
             self.has_started_audio = False
             self.has_aligned_startup = False
             self.last_error = None
+
+            # Determine initial state: if deselected in cfg, enter gated state immediately
+            is_sel = bool(self.cfg.get("selected", True))
+            if not is_sel:
+                self.fsm_state = "gated"
+                self.target_gated = True
+                self.fade_mode = "none"
+            else:
+                self.fsm_state = "playing"
+                self.target_gated = False
+                self.fade_mode = "none"
+
             return True
         except Exception as e:
             self.last_error = str(e)
-            self.is_active = False
+            self.fsm_state = "error"
+            self._is_active = False
             self.stop_worker.set()
             return False
 
@@ -357,7 +549,8 @@ class AudioDeviceStream:
 
     def close(self):
         """Closes the stream cleanly and terminates the worker thread."""
-        self.is_active = False
+        self.fsm_state = "closed"
+        self._is_active = False
         self.stop_worker.set()
         try:
             self.in_queue.put_nowait(None)
@@ -380,7 +573,7 @@ class AudioDeviceStream:
             self.in_queue_frames = 0
 
     def get_metrics(self):
-        """Returns latency statistics in milliseconds."""
+        """Returns latency, drift, and buffer statistics."""
         with self.lock:
             total_active = self.total_buffered_frames + self.in_queue_frames
             self.buffer_latency_ms = (total_active / self.target_samplerate) * 1000.0
@@ -418,8 +611,12 @@ class AudioDeviceStream:
             "underruns": self.underrun_count,
             "overruns": self.overrun_count,
             "status": status,
+            "state": self.fsm_state,
+            "drift_ppm": round(self.drift_ppm, 1),
+            "buffer_fill_pct": round(self.buffer_fill_pct, 1),
+            "applied_delay_ms": round(self.offset_ms, 1),
             "error": self.last_error,
-            "measurement_type": "Live AudioEngine (WASAPI hardware/stream)"
+            "measurement_type": "Voicemeeter-Style Persistent WASAPI Engine"
         }
 
 
@@ -477,18 +674,38 @@ class MultiOutputEngine:
             print(f"[MultiOutputEngine] Error loading config: {e}")
 
     def _save_config(self):
-        """Persists device configuration to audio_output_config.json."""
+        """Persists device configuration to audio_output_config.json synchronously."""
         try:
-            data = {
-                "master_volume": self.master_volume,
-                "master_muted": self.master_muted,
-                "profile": self.profile,
-                "devices": self.settings
-            }
+            with self.lock:
+                data = {
+                    "master_volume": self.master_volume,
+                    "master_muted": self.master_muted,
+                    "profile": self.profile,
+                    "devices": dict(self.settings)
+                }
             with open(self.config_file, "w", encoding="utf8") as f:
                 json.dump(data, f, indent=2)
         except Exception as e:
             print(f"[MultiOutputEngine] Error saving config: {e}")
+
+    def _async_save_config(self, data):
+        """Saves config to disk asynchronously to prevent lock contention and disk lag."""
+        def _saver():
+            try:
+                with open(self.config_file, "w", encoding="utf8") as f:
+                    json.dump(data, f, indent=2)
+            except Exception as e:
+                print(f"[MultiOutputEngine] Error saving config asynchronously: {e}")
+        threading.Thread(target=_saver, daemon=True, name="ConfigSaverThread").start()
+
+    def _async_close_stream(self, stream_obj):
+        """Closes stream and worker thread asynchronously off the high-priority audio path."""
+        def _closer():
+            try:
+                stream_obj.close()
+            except Exception:
+                pass
+        threading.Thread(target=_closer, daemon=True, name=f"StreamCloser-{getattr(stream_obj, 'device_idx', 'x')}").start()
 
     def _get_master_gain(self):
         return (self.master_volume, self.master_muted)
@@ -506,22 +723,88 @@ class MultiOutputEngine:
             return "Wired"
         return "Other audio outputs"
 
+    def _resolve_device_info(self, ident):
+        """
+        Dynamically resolves the live PortAudio device index and WASAPI endpoint info
+        for a given ident, resilient to PortAudio device index shifting.
+        """
+        _ensure_com_initialized()
+        try:
+            raw = sd.query_devices()
+            apis = sd.query_hostapis()
+        except Exception:
+            return None, None, None
+
+        parts = ident.split(":", 2)
+        target_idx = None
+        target_name = None
+        target_hostapi = None
+
+        if len(parts) == 3:
+            try:
+                target_hostapi = int(parts[0])
+                target_idx = int(parts[1])
+                target_name = parts[2]
+            except ValueError:
+                target_name = parts[2]
+        elif len(parts) == 2:
+            target_name = parts[1]
+        else:
+            target_name = ident
+
+        # 1. Quick check: does target_idx exist, match target_name, and belong to WASAPI?
+        if target_idx is not None and 0 <= target_idx < len(raw):
+            d = raw[target_idx]
+            host = apis[int(d["hostapi"])]["name"]
+            if "wasapi" in host.lower() and int(d.get("max_output_channels", 0)) > 0:
+                if not target_name or d["name"] == target_name:
+                    return target_idx, d, host
+
+        # 2. Dynamic scan: match WASAPI endpoint by exact device name
+        if target_name:
+            for i, d in enumerate(raw):
+                if int(d.get("max_output_channels", 0)) < 1:
+                    continue
+                host = apis[int(d["hostapi"])]["name"]
+                if "wasapi" not in host.lower():
+                    continue
+                if d["name"] == target_name:
+                    return i, d, host
+
+        # 3. Fuzzy match: case-insensitive or stripped naming (resilient to Windows PnP index prefixes)
+        if target_name:
+            clean_target = target_name.lower().replace("(r)", "").replace("  ", " ").strip()
+            for i, d in enumerate(raw):
+                if int(d.get("max_output_channels", 0)) < 1:
+                    continue
+                host = apis[int(d["hostapi"])]["name"]
+                if "wasapi" not in host.lower():
+                    continue
+                d_name = d["name"].lower().replace("(r)", "").replace("  ", " ").strip()
+                if clean_target in d_name or d_name in clean_target:
+                    return i, d, host
+
+        # 4. Fallback: if target_idx is within bounds
+        if target_idx is not None and 0 <= target_idx < len(raw):
+            d = raw[target_idx]
+            host = apis[int(d["hostapi"])]["name"]
+            return target_idx, d, host
+
+        return None, None, None
+
     def devices(self):
         """Enumerate all WASAPI physical output endpoints and enrich with Bluetooth & status telemetry."""
+        _ensure_com_initialized()
         try:
             raw = sd.query_devices()
             apis = sd.query_hostapis()
             default_idx = sd.default.device[1]
             default_name = str(raw[int(default_idx)]["name"]) if default_idx is not None and int(default_idx) >= 0 else ""
 
-            # Fetch fresh Bluetooth state (wait briefly if cold-start background poller is running initial scan)
+            # Fetch fresh Bluetooth state
             try:
                 bt_state = bluetooth_mgr.get_state()
                 paired_bt = bt_state.get("paired_devices", [])
-                if not paired_bt:
-                    bluetooth_mgr.wait_initial(timeout=0.6)
-                    bt_state = bluetooth_mgr.get_state()
-                    paired_bt = bt_state.get("paired_devices", [])
             except Exception:
                 paired_bt = []
 
@@ -531,6 +814,12 @@ class MultiOutputEngine:
                 loopback_name = (lb_info.get("device_name") or "").lower()
             except Exception:
                 loopback_name = ""
+
+            # Thread-safe snapshot of settings, streams, and errors to prevent iteration size mutation
+            with self.lock:
+                settings_copy = dict(self.settings)
+                streams_copy = dict(self.streams)
+                errors_copy = dict(self.errors)
 
             result = []
             for i, d in enumerate(raw):
@@ -546,9 +835,9 @@ class MultiOutputEngine:
                     continue
 
                 ident = f"{d['hostapi']}:{i}:{name}"
-                cfg = self.settings.get(ident)
+                cfg = settings_copy.get(ident)
                 if not cfg:
-                    for k, v in self.settings.items():
+                    for k, v in settings_copy.items():
                         if k.endswith(f":{name}"):
                             cfg = v
                             break
@@ -566,21 +855,34 @@ class MultiOutputEngine:
                 if matched_bt:
                     category = "Bluetooth"
 
-                is_playing = (ident in self.streams and self.streams[ident].is_active)
-                latency_metrics = None
-                underruns = 0
-                if is_playing:
-                    try:
-                        latency_metrics = self.streams[ident].get_metrics()
-                        underruns = latency_metrics.get("underruns", 0)
-                    except Exception:
-                        pass
-                elif ident in self.streams:
-                    underruns = self.streams[ident].underrun_count
+                # Match stream object by ident or resiliently by device name
+                stream_obj = streams_copy.get(ident)
+                if not stream_obj:
+                    for s_id, s in streams_copy.items():
+                        if getattr(s, "name", None) == name:
+                            stream_obj = s
+                            break
 
-                err_msg = self.errors.get(ident)
-                if not err_msg and ident in self.streams:
-                    err_msg = self.streams[ident].last_error
+                if stream_obj:
+                    fsm_state = stream_obj.fsm_state
+                    latency_metrics = None
+                    try:
+                        latency_metrics = stream_obj.get_metrics()
+                        underruns = latency_metrics.get("underruns", 0)
+                        drift_ppm = latency_metrics.get("drift_ppm", 0.0)
+                        buffer_fill_pct = latency_metrics.get("buffer_fill_pct", 100.0)
+                    except Exception:
+                        underruns = stream_obj.underrun_count
+                        drift_ppm = getattr(stream_obj, "drift_ppm", 0.0)
+                        buffer_fill_pct = getattr(stream_obj, "buffer_fill_pct", 100.0)
+                    err_msg = stream_obj.last_error or errors_copy.get(ident)
+                else:
+                    fsm_state = "closed"
+                    latency_metrics = None
+                    underruns = 0
+                    drift_ppm = 0.0
+                    buffer_fill_pct = 0.0
+                    err_msg = errors_copy.get(ident)
 
                 is_loopback = bool(loopback_name and (loopback_name in name.lower() or name.lower() in loopback_name))
                 is_coupled = is_aux_coupled_device(name)
@@ -605,11 +907,14 @@ class MultiOutputEngine:
                     "muted": is_muted,
                     "offset_ms": offset_val,
                     "sync_offset_ms": offset_val,
-                    "state": "playing" if is_playing else "stopped",
-                    "playback": "playing" if is_playing else "stopped",
+                    "state": fsm_state,
+                    "playback": fsm_state,
                     "last_error": err_msg,
                     "error": err_msg,
                     "underruns": underruns,
+                    "drift_ppm": drift_ppm,
+                    "buffer_fill_pct": buffer_fill_pct,
+                    "applied_delay_ms": offset_val,
                     "verification_status": "unverified",
                     "channels": int(d["max_output_channels"]),
                     "default_sample_rate": d.get("default_samplerate"),
@@ -624,10 +929,17 @@ class MultiOutputEngine:
             return [{"id": "err", "name": "Error enumerating devices", "error": str(e)}]
 
     def configure(self, body):
-        """Updates device configuration (enable/disable, volume, mute, offset) dynamically."""
+        """
+        Updates device configuration (enable/disable, volume, mute, offset) dynamically.
+        Voicemeeter-Style Zero-Teardown Persistent Streams:
+        - When 'selected' is toggled to False: transitions stream to 'gated' with a 15ms half-cosine fade-out.
+          The PortAudio WASAPI stream is kept warm and running.
+        - When 'selected' is toggled to True: transitions stream back to 'playing' with a 15ms half-cosine fade-in.
+        """
+        _ensure_com_initialized()
         ident = body.get("id")
         should_open = False
-        stream_to_close = None
+        config_to_save = None
 
         with self.lock:
             if "master_volume" in body:
@@ -638,6 +950,9 @@ class MultiOutputEngine:
                 self.profile = str(body["profile"])
 
             if ident:
+                # Clear error for this specific ident upon re-configuration
+                self.errors.pop(ident, None)
+
                 cfg = self.settings.setdefault(ident, {})
                 for key in ("selected", "enabled", "volume", "muted", "mute", "offset_ms", "sync_offset_ms"):
                     if key in body:
@@ -650,84 +965,128 @@ class MultiOutputEngine:
                         elif key in ("selected", "enabled"):
                             cfg["selected"] = bool(body[key])
 
-                # If stream is running, update its parameters on the fly
+                is_sel = bool(cfg.get("selected", False))
+
+                # Check if stream already exists
                 if ident in self.streams:
                     stream_obj = self.streams[ident]
-                    stream_obj.cfg = cfg
+                    stream_obj.cfg = dict(cfg)
                     if "offset_ms" in body or "sync_offset_ms" in body:
                         stream_obj._update_offset(cfg["offset_ms"])
 
-                    # If deselected during playback, mark to close
-                    if body.get("selected") is False or body.get("enabled") is False:
-                        stream_to_close = self.streams.pop(ident, None)
-                elif (body.get("selected") is True or body.get("enabled") is True) and (self.is_live_routing or self.is_file_playing):
+                    # Zero-Teardown Gating:
+                    if not is_sel:
+                        stream_obj.set_gated(True)
+                    else:
+                        stream_obj.set_gated(False)
+                        self.errors.pop(ident, None)
+                elif is_sel and (self.is_live_routing or self.is_file_playing):
                     should_open = True
 
-            self._save_config()
+            config_to_save = {
+                "master_volume": self.master_volume,
+                "master_muted": self.master_muted,
+                "profile": self.profile,
+                "devices": dict(self.settings)
+            }
 
-        if stream_to_close:
-            try:
-                stream_to_close.close()
-            except Exception:
-                pass
+        if config_to_save:
+            self._async_save_config(config_to_save)
 
         if should_open:
             self._open_stream_for_device(ident)
 
         return self.state()
 
+    def reset_device(self, ident):
+        """
+        Explicitly tears down a stuck stream (calls stop/close with proper error catching)
+        and attempts to re-open it clean.
+        """
+        _ensure_com_initialized()
+        with self.lock:
+            old_stream = self.streams.pop(ident, None)
+            self.errors.pop(ident, None)
+
+        if old_stream:
+            try:
+                old_stream.fsm_state = "resetting"
+                old_stream.close()
+            except Exception:
+                pass
+
+        time.sleep(0.05)  # Brief pause for WASAPI endpoint driver quiescence
+        ok = self._open_stream_for_device(ident)
+        return ok
+
     def _open_stream_for_device(self, ident):
-        """Helper to open a single device stream by ident without holding engine lock across device initialization."""
-        try:
-            parts = ident.split(":", 2)
-            idx = int(parts[1])
-            d = sd.query_devices(idx)
-            apis = sd.query_hostapis()
-            host = apis[int(d["hostapi"])]["name"]
+        """
+        Opens or re-uses a single device stream by ident with full COM initialization,
+        resilient index resolution, and zero engine lock contention during device open.
+        """
+        _ensure_com_initialized()
 
+        # Check if stream already exists and is active (e.g. gated)
+        with self.lock:
+            if ident in self.streams:
+                existing = self.streams[ident]
+                if existing.is_active:
+                    existing.set_gated(False)
+                    self.errors.pop(ident, None)
+                    return True
+
+        idx, d, host = self._resolve_device_info(ident)
+        if idx is None or d is None:
+            err_msg = f"Device endpoint not found for ident '{ident}'"
             with self.lock:
-                cfg = dict(self.settings.get(ident, {}))
-                cfg["profile"] = self.profile
+                self.errors[ident] = err_msg
+            return False
 
-            s = AudioDeviceStream(
-                ident=ident,
-                device_idx=idx,
-                name=d["name"],
-                host_api=host,
-                target_samplerate=d.get("default_samplerate", 48000),
-                channels=d.get("max_output_channels", 2),
-                cfg=cfg,
-                master_gain_fn=self._get_master_gain
-            )
+        with self.lock:
+            cfg = dict(self.settings.get(ident, {}))
+            if not cfg:
+                target_name = d["name"]
+                for k, v in self.settings.items():
+                    if k.endswith(f":{target_name}"):
+                        cfg = dict(v)
+                        break
+            cfg["profile"] = self.profile
 
-            # Open stream and start DAC spin-up without holding engine lock
-            if s.open():
-                with self.lock:
-                    if self.is_live_routing or self.is_file_playing:
-                        old_s = self.streams.get(ident)
-                        self.streams[ident] = s
-                        self.errors.pop(ident, None)
-                    else:
-                        old_s = s
-                if old_s and old_s is not s:
-                    old_s.close()
-                elif old_s is s and not (self.is_live_routing or self.is_file_playing):
-                    s.close()
-                return True
-            else:
-                err_msg = s.last_error or "Failed to open audio stream"
-                with self.lock:
-                    self.errors[ident] = err_msg
-                return False
-        except Exception as e:
-            err_msg = str(e)
+        s = AudioDeviceStream(
+            ident=ident,
+            device_idx=idx,
+            name=d["name"],
+            host_api=host,
+            target_samplerate=d.get("default_samplerate", 48000),
+            channels=d.get("max_output_channels", 2),
+            cfg=cfg,
+            master_gain_fn=self._get_master_gain
+        )
+
+        # Open stream without holding engine lock
+        if s.open():
+            with self.lock:
+                if self.is_live_routing or self.is_file_playing:
+                    old_s = self.streams.get(ident)
+                    self.streams[ident] = s
+                    self.errors.pop(ident, None)
+                else:
+                    old_s = s
+
+            if old_s and old_s is not s:
+                self._async_close_stream(old_s)
+            elif old_s is s and not (self.is_live_routing or self.is_file_playing):
+                self._async_close_stream(s)
+            return True
+        else:
+            err_msg = s.last_error or "Failed to open audio stream"
             with self.lock:
                 self.errors[ident] = err_msg
             return False
 
     def start_live_routing(self, source_rate=48000, channels=2):
         """Starts simultaneous live routing for all selected output devices."""
-        self.stop()
+        _ensure_com_initialized()
         with self.lock:
             self.is_live_routing = True
             endpoints = self.devices()
@@ -737,13 +1096,17 @@ class MultiOutputEngine:
             try:
                 self._open_stream_for_device(ident)
             except Exception as e:
-                self.errors[ident] = str(e)
+                with self.lock:
+                    self.errors[ident] = str(e)
 
         with self.lock:
             return bool(self.streams)
 
     def feed_live_chunk(self, raw_int16_bytes, source_rate=48000, channels=2, cap_lat_ms=21.3, proc_lat_ms=0.5):
-        """Dispatches captured audio chunk to all active device streams non-blockingly."""
+        """
+        Dispatches captured audio chunk to all active device streams non-blockingly.
+        NEVER executes synchronous stream close under engine lock on the live audio path.
+        """
         if not self.streams or not (self.is_live_routing or self.is_file_playing):
             return
 
@@ -759,27 +1122,16 @@ class MultiOutputEngine:
         with self.lock:
             active_items = list(self.streams.items())
 
-        dead_streams = []
         for ident, stream_obj in active_items:
             try:
                 if stream_obj.is_active:
                     stream_obj.feed_audio(float_data, source_rate, cap_lat_ms, proc_lat_ms)
-                else:
-                    dead_streams.append(ident)
+                elif stream_obj.fsm_state == "error":
+                    self.errors[ident] = stream_obj.last_error or "Stream in error state"
             except Exception as e:
                 stream_obj.last_error = str(e)
+                stream_obj.fsm_state = "error"
                 self.errors[ident] = str(e)
-                dead_streams.append(ident)
-
-        if dead_streams:
-            with self.lock:
-                for d in dead_streams:
-                    s = self.streams.pop(d, None)
-                    if s:
-                        try:
-                            s.close()
-                        except Exception:
-                            pass
 
     def stop_live_routing(self):
         """Stops live routing cleanly."""
@@ -787,6 +1139,7 @@ class MultiOutputEngine:
 
     def play(self, filename, mode="all", device_id=None, group=None, position=0.0):
         """Plays audio file through selected endpoints with per-device resampling and timing."""
+        _ensure_com_initialized()
         self.stop()
         try:
             data, rate = sf.read(filename, dtype="float32", always_2d=True)
@@ -795,7 +1148,8 @@ class MultiOutputEngine:
                 data = np.repeat(data, 2, axis=1)
             data = np.clip(data, -1.0, 1.0)
         except Exception as e:
-            self.errors["source"] = str(e)
+            with self.lock:
+                self.errors["source"] = str(e)
             return False
 
         with self.lock:
@@ -818,7 +1172,8 @@ class MultiOutputEngine:
             try:
                 self._open_stream_for_device(ident)
             except Exception as e:
-                self.errors[ident] = str(e)
+                with self.lock:
+                    self.errors[ident] = str(e)
 
         with self.lock:
             if not self.streams:
@@ -844,6 +1199,7 @@ class MultiOutputEngine:
                             s.feed_audio(chunk, rate, cap_lat_ms=0.0, proc_lat_ms=0.5)
                     except Exception as e:
                         s.last_error = str(e)
+                        s.fsm_state = "error"
 
                 elapsed = time.perf_counter() - t_start
                 sleep_time = max(0.0, chunk_duration - elapsed)
@@ -851,7 +1207,7 @@ class MultiOutputEngine:
                     time.sleep(sleep_time)
             self.is_file_playing = False
 
-        self.file_thread = threading.Thread(target=file_feeder, daemon=True)
+        self.file_thread = threading.Thread(target=file_feeder, daemon=True, name="FileFeederThread")
         self.file_thread.start()
         return True
 
@@ -871,10 +1227,12 @@ class MultiOutputEngine:
 
     def test(self, ident):
         """Plays 440 Hz test tone through only the requested physical endpoint."""
+        _ensure_com_initialized()
         try:
             endpoint = next((d for d in self.devices() if d.get("id") == ident), None)
             if not endpoint:
-                self.errors[ident] = "Endpoint not found"
+                with self.lock:
+                    self.errors[ident] = "Endpoint not found"
                 return False
 
             sr = endpoint.get("default_sample_rate") or 48000
@@ -884,9 +1242,13 @@ class MultiOutputEngine:
             tone = (0.15 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
             stereo = np.column_stack([tone, tone])
 
-            parts = ident.split(":", 2)
-            idx = int(parts[1])
-            channels = min(2, int(sd.query_devices(idx)["max_output_channels"]))
+            idx, d, host = self._resolve_device_info(ident)
+            if idx is None or d is None:
+                with self.lock:
+                    self.errors[ident] = "Device index resolution failed"
+                return False
+
+            channels = min(2, int(d.get("max_output_channels", 2)))
             pos = [0]
 
             def callback(outdata, frames, timing, status):
@@ -925,35 +1287,42 @@ class MultiOutputEngine:
                 except Exception:
                     pass
 
-            threading.Thread(target=closer, daemon=True).start()
-            self.errors.pop(ident, None)
+            threading.Thread(target=closer, daemon=True, name="TestStreamCloser").start()
+            with self.lock:
+                self.errors.pop(ident, None)
             return True
         except Exception as e:
-            self.errors[ident] = str(e)
+            with self.lock:
+                self.errors[ident] = str(e)
             return False
 
     def save_group(self, name, ids):
-        self.groups[name] = list(ids)
+        with self.lock:
+            self.groups[name] = list(ids)
+            data_to_save = dict(self.groups)
         try:
             with open(self.groups_file, "w", encoding="utf8") as f:
-                json.dump(self.groups, f, indent=2)
+                json.dump(data_to_save, f, indent=2)
         except Exception as e:
             print(f"[MultiOutputEngine] Error saving groups: {e}")
         return self.state()
 
     def state(self):
         devices_list = self.devices()
-        return {
-            "devices": devices_list,
-            "master_volume": self.master_volume,
-            "master_muted": self.master_muted,
-            "profile": self.profile,
-            "playing": self.is_file_playing or self.is_live_routing,
-            "is_live_routing": self.is_live_routing,
-            "is_file_playing": self.is_file_playing,
-            "groups": self.groups,
-            "errors": self.errors
-        }
+        with self.lock:
+            return {
+                "devices": devices_list,
+                "master_volume": self.master_volume,
+                "master_muted": self.master_muted,
+                "profile": self.profile,
+                "playing": self.is_file_playing or self.is_live_routing,
+                "is_live_routing": self.is_live_routing,
+                "is_file_playing": self.is_file_playing,
+                "groups": dict(self.groups),
+                "errors": dict(self.errors)
+            }
+
+    get_state = state
 
     def get_latency_matrix(self):
         """Calculates group latency, synchronization offset, and per-device statistics."""
@@ -972,6 +1341,7 @@ class MultiOutputEngine:
                         latencies.append(m["current_ms"])
                     except Exception as e:
                         stream_obj.last_error = str(e)
+                        stream_obj.fsm_state = "error"
                         self.errors[ident] = str(e)
 
             sync_offset = round(max(latencies) - min(latencies), 1) if len(latencies) > 1 else 0.0
