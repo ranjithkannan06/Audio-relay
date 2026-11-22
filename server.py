@@ -1,12 +1,14 @@
 import os
 import time
 import socket
+import json
 import threading
 import numpy as np
 from flask import Flask, send_from_directory, request, jsonify
 from flask_socketio import SocketIO, emit
 from player import play_audio, stop_audio
 from audio_outputs import engine as output_engine
+from bluetooth_manager import bluetooth_mgr
 
 try:
     import soundcard as sc
@@ -19,7 +21,7 @@ WEB_DIR = os.path.join(BASE_DIR, "web")
 
 app = Flask(__name__, static_folder=WEB_DIR)
 # Use threading mode with CORS enabled for cross-device access on local Wi-Fi
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading", max_http_buffer_size=10000000)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading", max_http_buffer_size=10000000, ping_timeout=20, ping_interval=10)
 
 # In-memory device registry
 connected_devices = {}
@@ -56,6 +58,10 @@ def _ensure_com_initialized():
     except Exception:
         pass
 
+_cached_loopback_devices = []
+_loopback_devices_lock = threading.Lock()
+_loopback_poll_trigger = threading.Event()
+
 def get_available_loopback_devices():
     """List all loopback audio devices available for capturing host sound."""
     if not SOUNDCARD_AVAILABLE:
@@ -81,6 +87,39 @@ def get_available_loopback_devices():
     except Exception as e:
         print(f"[Audio Devices Warning] Error enumerating devices: {e}")
     return devices
+
+def update_loopback_devices_cache():
+    """Enumerates loopback devices in background and caches results."""
+    global _cached_loopback_devices
+    devs = get_available_loopback_devices()
+    with _loopback_devices_lock:
+        _cached_loopback_devices = devs
+    return devs
+
+def get_cached_loopback_devices():
+    """Returns cached loopback devices instantly (< 1ms) without blocking on CoreAudio."""
+    with _loopback_devices_lock:
+        if _cached_loopback_devices:
+            return list(_cached_loopback_devices)
+    return []
+
+def _loopback_devices_poller():
+    """Background daemon thread to keep loopback device cache fresh off socket handshake path."""
+    _ensure_com_initialized()
+    try:
+        update_loopback_devices_cache()
+    except Exception as e:
+        print(f"[Loopback Poller] Initial scan error: {e}")
+
+    while True:
+        _loopback_poll_trigger.wait(timeout=20.0)
+        _loopback_poll_trigger.clear()
+        try:
+            update_loopback_devices_cache()
+        except Exception:
+            pass
+
+threading.Thread(target=_loopback_devices_poller, name="LoopbackPoller", daemon=True).start()
 
 def detect_active_loopback_mic():
     """Quickly probe loopback devices to find one with active sound (peak > 0.002)."""
@@ -176,6 +215,10 @@ def get_local_ips():
 def home():
     return send_from_directory(WEB_DIR, "index.html")
 
+@app.route("/favicon.ico")
+def favicon():
+    return "", 204
+
 @app.route("/api/info")
 def api_info():
     """Returns server telemetry, connected devices, and streaming status."""
@@ -189,7 +232,7 @@ def api_info():
         "devices": list(connected_devices.values()),
         "playback_state": playback_state,
         "streaming_state": streaming_state,
-        "audio_devices": get_available_loopback_devices(),
+        "audio_devices": get_cached_loopback_devices(),
         "selected_device": selected_device,
         "server_time": time.time() * 1000,
         "is_host_client": is_host_client,
@@ -199,25 +242,128 @@ def api_info():
 @app.route("/api/audio_devices")
 def api_audio_devices():
     return jsonify({
-        "devices": get_available_loopback_devices(),
+        "devices": get_cached_loopback_devices(),
         "selected_device": selected_device,
         "active_device": streaming_state.get("device_name"),
         "is_streaming": streaming_state.get("is_streaming", False),
         "peak_level": streaming_state.get("peak_level", 0.0)
     })
 
+def load_diag_verification():
+    """Reads diag_results.json and returns audible verification status per device name."""
+    diag_path = os.path.join(BASE_DIR, "diag_results.json")
+    verification_map = {}
+    if os.path.exists(diag_path):
+        try:
+            with open(diag_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                results = data.get("results", [])
+                for r in results:
+                    if r.get("type") == "single":
+                        d_name = r.get("device_name", "")
+                        user_heard = str(r.get("user_heard", "")).strip().lower() == "yes"
+                        opened_ok = bool(r.get("opened_ok", False))
+                        err = r.get("error")
+                        verification_map[d_name] = {
+                            "name": d_name,
+                            "audible": user_heard,
+                            "verified": user_heard,
+                            "opened_ok": opened_ok,
+                            "error": err
+                        }
+        except Exception as e:
+            print(f"[Verification Load Error] {e}")
+    return verification_map
+
+def enrich_state_with_verification(state_dict):
+    """Enriches output engine state with audible verification data from diag_results.json and active errors."""
+    if not isinstance(state_dict, dict):
+        return state_dict
+    v_map = load_diag_verification()
+    devices = state_dict.get("devices", [])
+    for d in devices:
+        if not isinstance(d, dict):
+            continue
+        d_name = d.get("name", "")
+        d_id = d.get("id", "")
+        matched_v = None
+        for k, v in v_map.items():
+            if k == d_name or k.lower() in d_name.lower() or d_name.lower() in k.lower():
+                matched_v = v
+                break
+        if matched_v:
+            d["verified"] = matched_v.get("verified", False)
+            d["audible"] = matched_v.get("audible", False)
+            d["verification_status"] = "verified" if matched_v.get("verified") else "unverified"
+        else:
+            d["verified"] = False
+            d["audible"] = False
+            d["verification_status"] = "unverified"
+
+        # Populate exact error message from output_engine.errors if present
+        if not d.get("error") and d_id in output_engine.errors:
+            d["error"] = output_engine.errors[d_id]
+        d["last_error"] = d.get("error")
+
+        # Guarantee standard push event snapshot fields
+        if "enabled" not in d:
+            d["enabled"] = bool(d.get("selected", False))
+        if "mute" not in d:
+            d["mute"] = bool(d.get("muted", False))
+        if "offset_ms" not in d:
+            d["offset_ms"] = float(d.get("sync_offset_ms", 0.0))
+        if "state" not in d:
+            d["state"] = str(d.get("playback", "stopped"))
+        if "underruns" not in d:
+            d["underruns"] = int(d.get("underruns", 0))
+
+    state_dict["verification"] = v_map
+    state_dict["errors"] = output_engine.errors
+    return state_dict
+
+@app.route("/api/audio_outputs", methods=["GET", "POST"])
 @app.route("/api/output_devices", methods=["GET", "POST"])
 def api_output_devices():
     if request.method == "GET":
-        return jsonify(output_engine.state())
-    return jsonify(output_engine.configure(request.get_json(silent=True) or {}))
+        return jsonify(enrich_state_with_verification(output_engine.state()))
+    body = request.get_json(silent=True) or {}
+    st = output_engine.configure(body)
+    ident = body.get("id")
+    if ident and ident in output_engine.errors:
+        socketio.emit("audio_device_error", {"id": ident, "error": output_engine.errors[ident]})
+    enriched = enrich_state_with_verification(st)
+    socketio.emit("audio_outputs_updated", enriched)
+    return jsonify(enriched)
 
+@app.route("/api/audio_outputs/configure", methods=["POST"])
+def api_audio_outputs_configure():
+    body = request.get_json(silent=True) or {}
+    st = output_engine.configure(body)
+    ident = body.get("id")
+    if ident and ident in output_engine.errors:
+        socketio.emit("audio_device_error", {"id": ident, "error": output_engine.errors[ident]})
+    enriched = enrich_state_with_verification(st)
+    socketio.emit("audio_outputs_updated", enriched)
+    return jsonify(enriched)
+
+@app.route("/api/audio_outputs/test", methods=["POST"])
 @app.route("/api/output_devices/test", methods=["POST"])
 def api_test_output():
     ident = (request.get_json(silent=True) or {}).get("id")
-    if not ident: return jsonify({"success": False, "error": "Missing endpoint id"}), 400
+    if not ident:
+        return jsonify({"success": False, "error": "Missing endpoint id"}), 400
     ok = output_engine.test(ident)
-    return jsonify({"success": ok, "error": None if ok else output_engine.errors.get(ident, "Endpoint unavailable")})
+    err = None if ok else output_engine.errors.get(ident, "Endpoint unavailable or failed to open")
+    if not ok:
+        socketio.emit("audio_device_error", {"id": ident, "error": err})
+    return jsonify({"success": ok, "error": err})
+
+@app.route("/api/audio_outputs/verification", methods=["GET"])
+def api_audio_outputs_verification():
+    return jsonify({
+        "success": True,
+        "verification": load_diag_verification()
+    })
 
 @app.route("/api/output_groups", methods=["POST"])
 def api_output_groups():
@@ -233,14 +379,72 @@ def api_output_play():
     ok = output_engine.play(filename, mode=body.get("mode", "all"), device_id=body.get("device_id"), group=body.get("group"))
     return jsonify({"success": ok, "errors": output_engine.errors}), (200 if ok else 503)
 
+@app.route("/api/bluetooth/devices", methods=["GET"])
+def api_bluetooth_devices():
+    """Returns paired and discovered Bluetooth audio devices with connection & battery states."""
+    force = request.args.get("refresh", "false").lower() == "true"
+    return jsonify(bluetooth_mgr.refresh(force=force))
+
+@app.route("/api/bluetooth/connect", methods=["POST"])
+def api_bluetooth_connect():
+    """Connect a paired Bluetooth audio device."""
+    body = request.get_json(silent=True) or {}
+    device = body.get("device") or body.get("name") or body.get("instance_id")
+    if not device:
+        return jsonify({"success": False, "error": "Missing device identifier"}), 400
+    res = bluetooth_mgr.connect_device(device)
+    # If connection changed endpoint status, refresh output engine state
+    output_engine.devices()
+    socketio.emit("bluetooth_devices_updated", bluetooth_mgr.get_state())
+    socketio.emit("audio_outputs_updated", enrich_state_with_verification(output_engine.state()))
+    return jsonify(res)
+
+@app.route("/api/bluetooth/disconnect", methods=["POST"])
+def api_bluetooth_disconnect():
+    """Disconnect a Bluetooth device."""
+    body = request.get_json(silent=True) or {}
+    device = body.get("device") or body.get("name") or body.get("instance_id")
+    if not device:
+        return jsonify({"success": False, "error": "Missing device identifier"}), 400
+    res = bluetooth_mgr.disconnect_device(device)
+    output_engine.devices()
+    socketio.emit("bluetooth_devices_updated", bluetooth_mgr.get_state())
+    socketio.emit("audio_outputs_updated", enrich_state_with_verification(output_engine.state()))
+    return jsonify(res)
+
+@app.route("/api/bluetooth/scan", methods=["POST"])
+def api_bluetooth_scan():
+    """Scan for nearby Bluetooth devices."""
+    return jsonify(bluetooth_mgr.scan_nearby())
+
 @app.route("/api/bluetooth/pairing", methods=["POST"])
 def api_bluetooth_pairing():
-    # Windows owns Bluetooth pairing/connection permission and device workflows.
-    if os.name != "nt": return jsonify({"success": False, "error": "Windows Bluetooth settings are only available on Windows"}), 400
-    try:
-        os.startfile("ms-settings:bluetooth")
-        return jsonify({"success": True, "message": "Windows Bluetooth settings opened. Pair or connect the device there, then refresh outputs."})
-    except Exception as e: return jsonify({"success": False, "error": str(e)}), 500
+    """Open Windows Bluetooth Settings flyout for pairing."""
+    return jsonify(bluetooth_mgr.open_pairing_ui())
+
+@app.route("/api/latency", methods=["GET"])
+def api_latency():
+    """
+    Returns real-time latency matrix of all physical Windows audio outputs
+    and all connected wireless web clients, including inter-device synchronization offset.
+    """
+    matrix = output_engine.get_latency_matrix()
+    clients_matrix = {}
+    for sid, d in connected_devices.items():
+        clients_matrix[sid] = {
+            "id": sid,
+            "name": d.get("name"),
+            "os": d.get("os"),
+            "is_host": d.get("is_host"),
+            "latency_display": d.get("latency", "—"),
+            "telemetry": d.get("telemetry")
+        }
+    return jsonify({
+        "success": True,
+        "physical_outputs": matrix,
+        "client_devices": clients_matrix,
+        "server_time": time.time() * 1000
+    })
 
 @app.route("/api/select_device", methods=["GET", "POST"])
 def api_select_device():
@@ -352,15 +556,20 @@ def connected():
         "os": os_name,
         "ip": client_ip,
         "is_host": is_host_client,
-        "latency": "10 ms",
+        "latency": "Measuring...",
+        "telemetry": None,
         "status": "connected"
     }
     connected_devices[sid] = device
     print(f"[Device Connected] {device['name']} [OS: {device['os']}] [IP: {client_ip}] [Host: {is_host_client}]")
 
+    local_ips = get_local_ips()
+    primary_ip = local_ips[0] if local_ips else "127.0.0.1"
+
     # Broadcast to all clients and deliver active device list
     emit("device_connected", {"device": device}, broadcast=True)
     emit("device_list", {"devices": list(connected_devices.values())})
+    emit("device_list", {"devices": list(connected_devices.values())}, broadcast=True)
 
     # Send current playback state and live streaming state
     emit("sync_state", {
@@ -369,11 +578,14 @@ def connected():
         "position": playback_state["position"],
         "is_streaming": streaming_state["is_streaming"],
         "streaming_state": streaming_state,
-        "audio_devices": get_available_loopback_devices(),
+        "audio_devices": get_cached_loopback_devices(),
         "selected_device": selected_device,
         "server_time": time.time() * 1000,
         "is_host_client": is_host_client,
-        "client_ip": client_ip
+        "client_ip": client_ip,
+        "server_ips": local_ips,
+        "server_ip": primary_ip,
+        "devices_count": len(connected_devices)
     })
 
 @socketio.on("disconnect")
@@ -382,7 +594,8 @@ def disconnected():
     if sid in connected_devices:
         device = connected_devices.pop(sid)
         print(f"[Device Disconnected] {device['name']}")
-        emit("device_disconnected", {"device_id": sid}, broadcast=True)
+        emit("device_disconnected", {"device_id": sid, "id": sid}, broadcast=True)
+        emit("device_list", {"devices": list(connected_devices.values())}, broadcast=True)
 
 @socketio.on("ping_sync")
 def handle_ping_sync(data=None):
@@ -404,7 +617,7 @@ def handle_ping_legacy():
 @socketio.on("get_audio_devices")
 def handle_get_audio_devices():
     emit("audio_devices_list", {
-        "devices": get_available_loopback_devices(),
+        "devices": get_cached_loopback_devices(),
         "selected_device": selected_device,
         "active_device": streaming_state.get("device_name")
     })
@@ -533,8 +746,20 @@ def _loopback_stream_worker():
                                 silent_count = 0
 
                         # Convert float32 [-1.0, 1.0] to 16-bit PCM integer bytes (C-contiguous interleaved stereo)
+                        t0_proc = time.perf_counter()
                         int16_data = np.ascontiguousarray((data * 32767).clip(-32768, 32767).astype(np.int16))
                         raw_bytes = int16_data.tobytes()
+                        proc_latency_ms = (time.perf_counter() - t0_proc) * 1000.0
+                        cap_latency_ms = (len(data) / float(target_srate)) * 1000.0
+
+                        # Dispatch to local physical output endpoints (Bluetooth, USB, Speakers, AUX)
+                        output_engine.feed_live_chunk(
+                            raw_bytes,
+                            source_rate=target_srate,
+                            channels=2,
+                            cap_lat_ms=cap_latency_ms,
+                            proc_lat_ms=proc_latency_ms
+                        )
 
                         # Enqueue chunk without blocking recording; drop oldest on congestion
                         try:
@@ -578,6 +803,10 @@ def start_live_stream():
         playback_state["is_playing"] = False
         streaming_state["is_streaming"] = True
 
+    # Start multi-output routing on selected physical endpoints
+    output_engine.start_live_routing(source_rate=48000, channels=2)
+    socketio.emit("audio_outputs_updated", enrich_state_with_verification(output_engine.state()))
+
     stream_thread = threading.Thread(target=_loopback_stream_worker, daemon=True)
     stream_thread.start()
     return True
@@ -586,7 +815,24 @@ def stop_live_stream():
     """Stop the live audio stream."""
     with streaming_lock:
         streaming_state["is_streaming"] = False
+    output_engine.stop_live_routing()
+    socketio.emit("audio_outputs_updated", enrich_state_with_verification(output_engine.state()))
     socketio.emit("stream_stopped", {})
+
+@socketio.on("client_telemetry")
+def handle_client_telemetry(data=None):
+    """Stores high-resolution latency telemetry sent by connected web clients."""
+    sid = request.sid
+    if sid in connected_devices and isinstance(data, dict):
+        connected_devices[sid]["telemetry"] = data
+        tot_lat = data.get("total_latency_ms") or data.get("current_ms") or 0
+        connected_devices[sid]["latency"] = f"{int(round(tot_lat))} ms"
+        # Broadcast updated device list with real-time latency
+        emit("device_latency_updated", {
+            "device_id": sid,
+            "latency": connected_devices[sid]["latency"],
+            "telemetry": data
+        }, broadcast=True)
 
 @socketio.on("request_start_stream")
 def handle_request_start_stream(data=None):
@@ -692,3 +938,6 @@ def start_server(port=5000):
         debug=False,
         allow_unsafe_werkzeug=True
     )
+
+if __name__ == "__main__":
+    start_server()
