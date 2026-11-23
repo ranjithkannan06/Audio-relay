@@ -1,12 +1,12 @@
 {
-  "master_volume": 1.0,
+  "master_volume": 0.0,
   "master_muted": false,
   "profile": "low-latency",
   "devices": {
     "2:18:Speaker (2- Realtek(R) Audio)": {
       "volume": 0.75,
       "muted": false,
-      "selected": false,
+      "selected": true,
       "offset_ms": 120.0
     },
     "2:19:FxSound Speakers (FxSound Audio Enhancer)": {
@@ -22,10 +22,10 @@
       "offset_ms": 0.0
     },
     "2:21:Headphones (JBL Tune 520BT)": {
-      "volume": 0.84,
+      "volume": 0.03,
       "muted": false,
-      "selected": true,
-      "offset_ms": 500.0
+      "selected": false,
+      "offset_ms": 50.0
     },
     "test:1:device": {
       "volume": 0.8,
@@ -36,14 +36,20 @@
     "2:15:FxSound Speakers (FxSound Audio Enhancer)": {
       "volume": 0.5,
       "muted": false,
-      "selected": true,
-      "offset_ms": 50.0
+      "selected": false,
+      "offset_ms": 151.9
     },
     "2:14:Speaker (2- Realtek(R) Audio)": {
       "volume": 0.75,
       "muted": false,
       "selected": false,
-      "offset_ms": 120.0
+      "offset_ms": 0.0
+    },
+    "2:16:Headphones (JBL Tune 520BT)": {
+      "volume": 0.85,
+      "muted": false,
+      "selected": false,
+      "offset_ms": 0.0
     }
   }
 }

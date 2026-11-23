@@ -1,83 +1,88 @@
 {
-  "timestamp": "2026-11-22T21:04:52.853501+00:00",
-  "filepath": "C:\\Users\\Ranjith\\AppData\\Local\\Temp\\test_synth_sim_7156.wav",
-  "samplerate": 48000,
-  "duration_sec": 4.0,
-  "pairs": [
+  "timestamp": "2026-11-23T07:16:16.736148+00:00",
+  "calibration_mode": "live_acoustic_sequential",
+  "signal_type": "log_chirp_250_7500hz_100ms",
+  "iterations_per_device": 3,
+  "microphone_used": {
+    "index": 17,
+    "name": "Microphone Array (2- Intel\u00ae Smart Sound Technology for Digital Microphones)",
+    "samplerate": 48000
+  },
+  "slowest_device": {
+    "index": 14,
+    "name": "Speaker (2- Realtek(R) Audio)",
+    "latency_ms": 331.48
+  },
+  "devices": [
     {
-      "pulse_idx": 1,
-      "t_a_ms": 1010.0,
-      "t_b_ms": 1220.0208333333333,
-      "offset_ms": 210.02083333333326,
-      "signed_delta_ms": 210.02083333333326,
-      "lead": "Reference",
-      "lag": "Target 1 (2500 Hz)"
-    },
-    {
-      "pulse_idx": 2,
-      "t_a_ms": 2009.9999999999998,
-      "t_b_ms": 2220.0,
-      "offset_ms": 210.00000000000023,
-      "signed_delta_ms": 210.00000000000023,
-      "lead": "Reference",
-      "lag": "Target 1 (2500 Hz)"
-    }
-  ],
-  "measured_offset_ms": 210.01,
-  "mean_offset_ms": 210.01,
-  "stdev_offset_ms": 0.01,
-  "outliers_rejected": [],
-  "sync_state": "Noticeable echo (> 40 ms)",
-  "sync_color": "[NOTICEABLE ECHO / ASYNC]",
-  "sync_desc": "Severe slapback echo. Delay compensation required.",
-  "snr_db": 51.1,
-  "multi_targets": {
-    "Target 1 (2500 Hz)": {
-      "iterations": 2,
-      "valid_count": 2,
+      "index": 14,
+      "name": "Speaker (2- Realtek(R) Audio)",
+      "ident": "2:14:Speaker (2- Realtek(R) Audio)",
+      "config_key": "2:14:Speaker (2- Realtek(R) Audio)",
+      "channels": 2,
+      "samplerate": 48000,
+      "mean_latency_ms": 331.48,
+      "median_latency_ms": 331.48,
+      "min_latency_ms": 279.98,
+      "max_latency_ms": 382.98,
+      "std_jitter_ms": 51.5,
+      "valid_iterations": 2,
       "raw_measurements": [
-        210.02,
-        210.0
-      ],
-      "valid_measurements": [
-        210.02,
-        210.0
+        279.98,
+        382.98
       ],
       "outliers_rejected": [],
-      "mean_ms": 210.01,
-      "median_ms": 210.01,
-      "min_ms": 210.0,
-      "max_ms": 210.02,
-      "std_jitter_ms": 0.01,
-      "freq_hz": 2500.0,
-      "snr_db": 50.1,
-      "pairs": [
-        {
-          "pulse_idx": 1,
-          "t_a_ms": 1010.0,
-          "t_b_ms": 1220.0208333333333,
-          "offset_ms": 210.02083333333326,
-          "signed_delta_ms": 210.02083333333326,
-          "lead": "Reference",
-          "lag": "Target 1 (2500 Hz)"
-        },
-        {
-          "pulse_idx": 2,
-          "t_a_ms": 2009.9999999999998,
-          "t_b_ms": 2220.0,
-          "offset_ms": 210.00000000000023,
-          "signed_delta_ms": 210.00000000000023,
-          "lead": "Reference",
-          "lag": "Target 1 (2500 Hz)"
-        }
-      ]
+      "calculated_delay_offset_ms": 0.0,
+      "applied_status": "Saved to Config (Server offline: timed out)",
+      "snr_db": 14.702597542606687,
+      "error": null
+    },
+    {
+      "index": 15,
+      "name": "FxSound Speakers (FxSound Audio Enhancer)",
+      "ident": "2:15:FxSound Speakers (FxSound Audio Enhancer)",
+      "config_key": "2:15:FxSound Speakers (FxSound Audio Enhancer)",
+      "channels": 2,
+      "samplerate": 48000,
+      "mean_latency_ms": 179.62,
+      "median_latency_ms": 179.62,
+      "min_latency_ms": 166.88,
+      "max_latency_ms": 192.38,
+      "std_jitter_ms": 12.75,
+      "valid_iterations": 2,
+      "raw_measurements": [
+        166.88,
+        354.94,
+        192.38
+      ],
+      "outliers_rejected": [
+        354.94
+      ],
+      "calculated_delay_offset_ms": 151.9,
+      "applied_status": "Saved to Config (Server offline: timed out)",
+      "snr_db": 13.715060571703077,
+      "error": null
+    },
+    {
+      "index": 16,
+      "name": "Headphones (JBL Tune 520BT)",
+      "ident": "2:16:Headphones (JBL Tune 520BT)",
+      "config_key": null,
+      "channels": 2,
+      "samplerate": 44100,
+      "mean_latency_ms": 0.0,
+      "median_latency_ms": 0.0,
+      "min_latency_ms": 0.0,
+      "max_latency_ms": 0.0,
+      "std_jitter_ms": 0.0,
+      "valid_iterations": 0,
+      "raw_measurements": [],
+      "outliers_rejected": [],
+      "calculated_delay_offset_ms": 0.0,
+      "applied_status": "Applied \u2713",
+      "snr_db": 14.19838146623528,
+      "error": "No acoustic signal detected (low volume or muted)"
     }
-  },
-  "compensation_offsets": {
-    "Reference (Device A)": 210.0,
-    "Target 1 (2500 Hz)": 0.0
-  },
-  "slowest_device": "Target 1 (2500 Hz)",
-  "max_acoustic_latency_ms": 210.01,
-  "applied_status": {}
+  ],
+  "alignment_summary": "All acoustic wavefronts synchronized to slowest endpoint: Speaker (2- Realtek(R) Audio) (331.5 ms acoustic baseline)"
 }
