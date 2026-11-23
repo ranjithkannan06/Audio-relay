@@ -1,0 +1,744 @@
+﻿<Window x:Class="MultiAudio.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:MultiAudio.App"
+        mc:Ignorable="d"
+        Title="MultiAudio" 
+        Height="580" 
+        Width="420"
+        WindowStyle="None" 
+        ResizeMode="NoResize" 
+        ShowInTaskbar="False" 
+        AllowsTransparency="True" 
+        Background="Transparent"
+        FontFamily="{StaticResource AppFont}">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <Style x:Key="LevelMeterStyle" TargetType="ProgressBar">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid Background="#1f1f23">
+                            <Border Background="#333338" CornerRadius="2" />
+                            <Border x:Name="PART_Indicator" CornerRadius="2" HorizontalAlignment="Left">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#22c55e" Offset="0.0" />
+                                        <GradientStop Color="#10b981" Offset="0.7" />
+                                        <GradientStop Color="#f59e0b" Offset="0.9" />
+                                        <GradientStop Color="#ef4444" Offset="1.0" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- Main Container Card -->
+    <Border Background="#18181b" 
+            BorderBrush="#27272a" 
+            BorderThickness="1" 
+            CornerRadius="14" 
+            Margin="6">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Color="#000000" Opacity="0.55"/>
+        </Border.Effect>
+
+        <Grid>
+            <!-- Normal Main Content (Header, Setup, Device List, Diagnostics) -->
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/> <!-- Header + Master Volume -->
+                    <RowDefinition Height="*"/>    <!-- Scrollable content -->
+                </Grid.RowDefinitions>
+
+                <!-- HEADER -->
+                <Border Grid.Row="0" Background="#1c1c20" CornerRadius="13,13,0,0" BorderBrush="#27272a" BorderThickness="0,0,0,1" MouseDown="OnHeaderMouseDown">
+                    <StackPanel Margin="14,12,14,12">
+                        <!-- Top Header Bar -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Title & Status Chip -->
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="MultiAudio" 
+                                           FontWeight="Bold" 
+                                           FontSize="16" 
+                                           Foreground="#ffffff" 
+                                           VerticalAlignment="Center" 
+                                           Margin="0,0,10,0"/>
+
+                                <!-- Status Chip -->
+                                <Border Background="{Binding StatusChipBackground}" 
+                                        BorderBrush="{Binding StatusChipBorder}" 
+                                        BorderThickness="1" 
+                                        CornerRadius="9" 
+                                        Padding="7,2" 
+                                        Cursor="Hand"
+                                        ToolTip="Click to toggle setup checks"
+                                        MouseLeftButtonUp="OnStatusChipClick">
+                                    <TextBlock Text="{Binding StatusChipText}" 
+                                               Foreground="{Binding StatusChipForeground}" 
+                                               FontSize="11" 
+                                               FontWeight="SemiBold"/>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Controls: Refresh, Settings, Close -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource ToolButtonStyle}" 
+                                        Command="{Binding RefreshDevicesCommand}" 
+                                        ToolTip="Refresh Audio Endpoints" 
+                                        Margin="0,0,4,0">
+                                    <TextBlock Text="🔄" FontSize="13"/>
+                                </Button>
+                                <Button Style="{StaticResource ToolButtonStyle}" 
+                                        Command="{Binding ToggleSettingsCommand}" 
+                                        ToolTip="Settings" 
+                                        Margin="0,0,4,0">
+                                    <TextBlock Text="⚙" FontSize="14"/>
+                                </Button>
+                                <Button Style="{StaticResource ToolButtonStyle}" 
+                                        Click="OnCloseButtonClick" 
+                                        ToolTip="Hide to System Tray">
+                                    <TextBlock Text="✕" FontSize="12" Foreground="#a1a1aa"/>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Master Volume Controls -->
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="40"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Button Grid.Column="0" 
+                                    Style="{StaticResource ToolButtonStyle}" 
+                                    Command="{Binding ToggleMasterMuteCommand}" 
+                                    ToolTip="Master Mute" 
+                                    Padding="4,2" 
+                                    Margin="0,0,8,0">
+                                <TextBlock Text="{Binding MasterMuteIcon}" FontSize="15"/>
+                            </Button>
+
+                            <Slider Grid.Column="1" 
+                                    Style="{StaticResource ModernSliderStyle}" 
+                                    Minimum="0" 
+                                    Maximum="100" 
+                                    Value="{Binding MasterVolumePercent}" 
+                                    VerticalAlignment="Center"/>
+
+                            <TextBlock Grid.Column="2" 
+                                       Text="{Binding MasterVolumePercentText}" 
+                                       Foreground="#e4e4e7" 
+                                       FontSize="12" 
+                                       FontWeight="Medium" 
+                                       HorizontalAlignment="Right" 
+                                       VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- SCROLLABLE BODY (Setup Banner, Output Devices, Diagnostics) -->
+                <ScrollViewer Grid.Row="1" 
+                              VerticalScrollBarVisibility="Auto" 
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="12,10,12,12">
+                    <StackPanel>
+
+                        <!-- FIRST-RUN SETUP PANEL (COLLAPSIBLE BANNER) -->
+                        <Border Background="#202024" 
+                                BorderBrush="#2e2e33" 
+                                BorderThickness="1" 
+                                CornerRadius="8" 
+                                Margin="0,0,0,12" 
+                                Padding="12">
+                            <StackPanel>
+                                <!-- Panel Header / Toggle -->
+                                <Grid Cursor="Hand" MouseLeftButtonUp="OnSetupHeaderClick">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Virtual Audio Cable Status" 
+                                                   FontWeight="SemiBold" 
+                                                   FontSize="13" 
+                                                   Foreground="#f4f4f5"/>
+                                        <TextBlock Text="{Binding IsCableInputDefault, Converter={x:Null}}" 
+                                                   Margin="6,0,0,0"/>
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="1" 
+                                               Text="{Binding IsSetupPanelExpanded, Converter={x:Null}}" 
+                                               Foreground="#71717a" 
+                                               FontSize="11" 
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="Show Details ▼"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSetupPanelExpanded}" Value="True">
+                                                        <Setter Property="Text" Value="Hide ▲"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+
+                                <!-- Collapsible Checklist & Instructions -->
+                                <StackPanel Visibility="{Binding IsSetupPanelExpanded, Converter={StaticResource BoolToVis}}" 
+                                            Margin="0,10,0,0">
+
+                                    <!-- 4 Real Checks -->
+                                    <Grid Margin="0,2,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding CheckCableInput, Converter={x:Null}}" Width="18" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="✕"/>
+                                                    <Setter Property="Foreground" Value="#ef4444"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CheckCableInput}" Value="True">
+                                                            <Setter Property="Text" Value="✓"/>
+                                                            <Setter Property="Foreground" Value="#22c55e"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="1" Text="CABLE Input present (Playback endpoint)" FontSize="12" Foreground="#d4d4d8"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,2,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding CheckCableOutput, Converter={x:Null}}" Width="18" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="✕"/>
+                                                    <Setter Property="Foreground" Value="#ef4444"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CheckCableOutput}" Value="True">
+                                                            <Setter Property="Text" Value="✓"/>
+                                                            <Setter Property="Foreground" Value="#22c55e"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="1" Text="CABLE Output present (Recording endpoint)" FontSize="12" Foreground="#d4d4d8"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,2,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding CheckCableDefault, Converter={x:Null}}" Width="18" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="✕"/>
+                                                    <Setter Property="Foreground" Value="#ef4444"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CheckCableDefault}" Value="True">
+                                                            <Setter Property="Text" Value="✓"/>
+                                                            <Setter Property="Foreground" Value="#22c55e"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="1" Text="CABLE Input is Windows Default Output" FontSize="12" Foreground="#d4d4d8"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,2,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding CheckSignalReceived, Converter={x:Null}}" Width="18" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="⏳"/>
+                                                    <Setter Property="Foreground" Value="#f59e0b"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CheckSignalReceived}" Value="True">
+                                                            <Setter Property="Text" Value="✓"/>
+                                                            <Setter Property="Foreground" Value="#22c55e"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="1" Text="Capture receiving signal (RMS > 0 on playback)" FontSize="12" Foreground="#d4d4d8"/>
+                                    </Grid>
+
+                                    <!-- Rename Instructions -->
+                                    <Border Background="#18181b" BorderBrush="#2e2e33" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,4,0,8">
+                                        <StackPanel>
+                                            <TextBlock Text="💡 Renaming Tip:" FontWeight="SemiBold" FontSize="11" Foreground="#38bdf8" Margin="0,0,0,3"/>
+                                            <TextBlock Text="To make output selection clean, open Windows Sound Settings, click 'CABLE Input', select Properties, and rename it to 'MultiAudio'. MultiAudio never modifies your system settings silently." 
+                                                       FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" LineHeight="15"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Action Buttons -->
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource StepButtonStyle}" 
+                                                Command="{Binding OpenSoundSettingsCommand}" 
+                                                Content="Open Sound Settings" 
+                                                Margin="0,0,6,0"/>
+                                        <Button Style="{StaticResource StepButtonStyle}" 
+                                                Command="{Binding RecheckSetupCommand}" 
+                                                Content="Re-check"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- OUTPUT DEVICE LIST HEADER -->
+                        <Grid Margin="2,0,2,8">
+                            <TextBlock Text="OUTPUT DEVICES" 
+                                       FontSize="11" 
+                                       FontWeight="Bold" 
+                                       Foreground="#71717a"/>
+                            <TextBlock Text="{Binding Devices.Count, StringFormat='{}{0} available'}" 
+                                       HorizontalAlignment="Right" 
+                                       FontSize="11" 
+                                       Foreground="#71717a"/>
+                        </Grid>
+
+                        <!-- PER-DEVICE CARDS -->
+                        <ItemsControl ItemsSource="{Binding Devices}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#27272a" 
+                                            BorderBrush="#3f3f46" 
+                                            BorderThickness="1" 
+                                            CornerRadius="10" 
+                                            Padding="12" 
+                                            Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <!-- Row 1: Toggle Switch, Friendly Name, State Badge -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Toggle Switch -->
+                                                <CheckBox Grid.Column="0" 
+                                                          Style="{StaticResource ToggleSwitchStyle}" 
+                                                          IsChecked="{Binding Enabled}" 
+                                                          VerticalAlignment="Center" 
+                                                          Margin="0,0,10,0"/>
+
+                                                <!-- Device Name -->
+                                                <TextBlock Grid.Column="1" 
+                                                           Text="{Binding Name}" 
+                                                           FontWeight="SemiBold" 
+                                                           FontSize="13" 
+                                                           Foreground="#f4f4f5" 
+                                                           TextTrimming="CharacterEllipsis" 
+                                                           VerticalAlignment="Center"
+                                                           ToolTip="{Binding Name}"/>
+
+                                                <!-- State Badge -->
+                                                <Border Grid.Column="2" 
+                                                        Background="{Binding StateBackground}" 
+                                                        BorderBrush="{Binding StateBrush}" 
+                                                        BorderThickness="1" 
+                                                        CornerRadius="8" 
+                                                        Padding="6,2" 
+                                                        VerticalAlignment="Center"
+                                                        ToolTip="{Binding LastError}">
+                                                    <TextBlock Text="{Binding StateText}" 
+                                                               Foreground="{Binding StateBrush}" 
+                                                               FontSize="10" 
+                                                               FontWeight="SemiBold"/>
+                                                </Border>
+                                            </Grid>
+
+                                            <!-- Row 2: Format Label & Latency Badges -->
+                                            <WrapPanel Margin="0,6,0,8" VerticalAlignment="Center">
+                                                <!-- Format label -->
+                                                <TextBlock Text="{Binding FormatLabel}" 
+                                                           Foreground="#a1a1aa" 
+                                                           FontSize="11" 
+                                                           VerticalAlignment="Center" 
+                                                           Margin="0,0,10,2"/>
+
+                                                <!-- Driver Latency Badge -->
+                                                <Border Background="#1f1f23" 
+                                                        BorderBrush="#3f3f46" 
+                                                        BorderThickness="1" 
+                                                        CornerRadius="4" 
+                                                        Padding="5,1" 
+                                                        Margin="0,0,6,2">
+                                                    <TextBlock Text="{Binding DriverLatencyBadge}" 
+                                                               Foreground="#94a3b8" 
+                                                               FontSize="10"/>
+                                                </Border>
+
+                                                <!-- Measured Latency Badge -->
+                                                <Border Background="#1f1f23" 
+                                                        BorderBrush="#3f3f46" 
+                                                        BorderThickness="1" 
+                                                        CornerRadius="4" 
+                                                        Padding="5,1" 
+                                                        Margin="0,0,0,2"
+                                                        ToolTip="{Binding MeasuredTooltip}">
+                                                    <TextBlock Text="{Binding MeasuredLatencyBadge}" 
+                                                               Foreground="#94a3b8" 
+                                                               FontSize="10"/>
+                                                </Border>
+                                            </WrapPanel>
+
+                                            <!-- Row 3: Volume Slider & Mute -->
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="38"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <Button Grid.Column="0" 
+                                                        Style="{StaticResource ToolButtonStyle}" 
+                                                        Command="{Binding ToggleMuteCommand}" 
+                                                        Padding="2,0" 
+                                                        Margin="0,0,6,0">
+                                                    <TextBlock Text="{Binding MuteIcon}" FontSize="13"/>
+                                                </Button>
+
+                                                <Slider Grid.Column="1" 
+                                                        Style="{StaticResource ModernSliderStyle}" 
+                                                        Minimum="0" 
+                                                        Maximum="100" 
+                                                        Value="{Binding VolumePercent}" 
+                                                        VerticalAlignment="Center"/>
+
+                                                <TextBlock Grid.Column="2" 
+                                                           Text="{Binding VolumePercentText}" 
+                                                           Foreground="#e4e4e7" 
+                                                           FontSize="11" 
+                                                           HorizontalAlignment="Right" 
+                                                           VerticalAlignment="Center"/>
+                                            </Grid>
+
+                                            <!-- Row 4: Delay Box (-5ms, numeric input, +5ms) and Reset Button -->
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Delay Box -->
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="Delay:" 
+                                                               Foreground="#a1a1aa" 
+                                                               FontSize="11" 
+                                                               VerticalAlignment="Center" 
+                                                               Margin="0,0,6,0"/>
+
+                                                    <Button Style="{StaticResource StepButtonStyle}" 
+                                                            Command="{Binding DecreaseDelayCommand}" 
+                                                            Content="-5" 
+                                                            Width="26" 
+                                                            Height="22" 
+                                                            Margin="0,0,3,0"/>
+
+                                                    <TextBox Text="{Binding DelayText, UpdateSourceTrigger=LostFocus}" 
+                                                             Width="44" 
+                                                             Height="22" 
+                                                             Background="#18181b" 
+                                                             Foreground="#f4f4f5" 
+                                                             BorderBrush="#3f3f46" 
+                                                             BorderThickness="1" 
+                                                             TextAlignment="Center" 
+                                                             VerticalContentAlignment="Center" 
+                                                             FontSize="11"/>
+
+                                                    <TextBlock Text="ms" 
+                                                               Foreground="#71717a" 
+                                                               FontSize="10" 
+                                                               VerticalAlignment="Center" 
+                                                               Margin="3,0,6,0"/>
+
+                                                    <Button Style="{StaticResource StepButtonStyle}" 
+                                                            Command="{Binding IncreaseDelayCommand}" 
+                                                            Content="+5" 
+                                                            Width="26" 
+                                                            Height="22"/>
+                                                </StackPanel>
+
+                                                <!-- Reset Button -->
+                                                <Button Grid.Column="2" 
+                                                        Style="{StaticResource StepButtonStyle}" 
+                                                        Command="{Binding ResetCommand}" 
+                                                        ToolTip="Reset volume to 100%, delay to 0ms and re-init device"
+                                                        Padding="8,2">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="↺ " FontSize="10"/>
+                                                        <TextBlock Text="Reset" FontSize="11"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- Row 5: Live horizontal Level Meter -->
+                                            <ProgressBar Style="{StaticResource LevelMeterStyle}" 
+                                                         Minimum="0" 
+                                                         Maximum="100" 
+                                                         Value="{Binding LevelWidthPercent, Mode=OneWay}" 
+                                                         Height="4" 
+                                                         Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- DIAGNOSTICS SECTION (EXPANDABLE AT BOTTOM) -->
+                        <Border Background="#202024" 
+                                BorderBrush="#2e2e33" 
+                                BorderThickness="1" 
+                                CornerRadius="8" 
+                                Margin="0,4,0,4" 
+                                Padding="10">
+                            <StackPanel>
+                                <Grid Cursor="Hand" MouseLeftButtonUp="OnDiagnosticsHeaderClick">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="📊 Diagnostics &amp; Buffer Health (~1 Hz)" 
+                                                   FontWeight="SemiBold" 
+                                                   FontSize="12" 
+                                                   Foreground="#cbd5e1"/>
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="1" 
+                                               Text="{Binding IsDiagnosticsExpanded, Converter={x:Null}}" 
+                                               Foreground="#71717a" 
+                                               FontSize="11" 
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="Expand ▼"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsDiagnosticsExpanded}" Value="True">
+                                                        <Setter Property="Text" Value="Collapse ▲"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+
+                                <StackPanel Visibility="{Binding IsDiagnosticsExpanded, Converter={StaticResource BoolToVis}}" 
+                                            Margin="0,8,0,0">
+                                    <!-- Global Capture Stats -->
+                                    <Border Background="#18181b" CornerRadius="6" Padding="8" Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="Capture RMS:" FontSize="10" Foreground="#71717a"/>
+                                                <TextBlock Text="{Binding Diagnostics.CaptureDbText}" FontSize="12" FontWeight="SemiBold" Foreground="#38bdf8"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="Capture Chunks/sec:" FontSize="10" Foreground="#71717a"/>
+                                                <TextBlock Text="{Binding Diagnostics.ChunksPerSecondText}" FontSize="12" FontWeight="SemiBold" Foreground="#38bdf8"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Per-Device Diagnostics Grid -->
+                                    <ItemsControl ItemsSource="{Binding Diagnostics.Devices}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#18181b" BorderBrush="#27272a" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,4">
+                                                    <Grid>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto"/>
+                                                            <RowDefinition Height="Auto"/>
+                                                        </Grid.RowDefinitions>
+
+                                                        <TextBlock Grid.Row="0" Text="{Binding DeviceName}" FontSize="11" FontWeight="SemiBold" Foreground="#e4e4e7" Margin="0,0,0,4"/>
+
+                                                        <Grid Grid.Row="1">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                            </Grid.ColumnDefinitions>
+
+                                                            <StackPanel Grid.Column="0">
+                                                                <TextBlock Text="Buffer Fill" FontSize="9" Foreground="#71717a"/>
+                                                                <TextBlock Text="{Binding BufferFillText}" FontSize="10" Foreground="#a1a1aa"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1">
+                                                                <TextBlock Text="Underruns" FontSize="9" Foreground="#71717a"/>
+                                                                <TextBlock Text="{Binding Underruns}" FontSize="10" Foreground="#a1a1aa"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="2">
+                                                                <TextBlock Text="Overflows" FontSize="9" Foreground="#71717a"/>
+                                                                <TextBlock Text="{Binding Overflows}" FontSize="10" Foreground="#a1a1aa"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="3">
+                                                                <TextBlock Text="Resample" FontSize="9" Foreground="#71717a"/>
+                                                                <TextBlock Text="{Binding ResampleRatioText}" FontSize="10" Foreground="#a1a1aa"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- SETTINGS OVERLAY / FLYOUT -->
+            <Border Background="#18181b" 
+                    CornerRadius="13" 
+                    Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVis}}" 
+                    Padding="16">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/> <!-- Settings Header -->
+                        <RowDefinition Height="*"/>    <!-- Settings Body -->
+                    </Grid.RowDefinitions>
+
+                    <!-- Settings Header -->
+                    <Grid Grid.Row="0" Margin="0,0,0,16">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource ToolButtonStyle}" 
+                                    Command="{Binding CloseSettingsCommand}" 
+                                    Padding="4,2" 
+                                    Margin="0,0,8,0">
+                                <TextBlock Text="←" FontSize="16" Foreground="#ffffff"/>
+                            </Button>
+                            <TextBlock Text="Settings" 
+                                       FontSize="16" 
+                                       FontWeight="Bold" 
+                                       Foreground="#ffffff" 
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+
+                        <Button HorizontalAlignment="Right" 
+                                Style="{StaticResource ToolButtonStyle}" 
+                                Command="{Binding CloseSettingsCommand}">
+                            <TextBlock Text="✕" FontSize="12" Foreground="#a1a1aa"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- Settings Body -->
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <!-- Buffer Profile Section -->
+                            <TextBlock Text="BUFFER PROFILE" FontSize="11" FontWeight="Bold" Foreground="#71717a" Margin="0,0,0,8"/>
+                            <Border Background="#27272a" BorderBrush="#3f3f46" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileLow}" Margin="0,0,0,10" Foreground="#f4f4f5">
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="Low (~10 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock Text="Ultra-low latency. Requires high-performance CPU." FontSize="11" Foreground="#a1a1aa"/>
+                                        </StackPanel>
+                                    </RadioButton>
+
+                                    <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileBalanced}" Margin="0,0,0,10" Foreground="#f4f4f5">
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="Balanced (~25 ms) [Recommended]" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock Text="Optimal balance of low latency and glitch-free audio." FontSize="11" Foreground="#a1a1aa"/>
+                                        </StackPanel>
+                                    </RadioButton>
+
+                                    <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileSafe}" Foreground="#f4f4f5">
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="Safe (~50 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock Text="Maximum stability. Best for heavy system loads." FontSize="11" Foreground="#a1a1aa"/>
+                                        </StackPanel>
+                                    </RadioButton>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- General Options -->
+                            <TextBlock Text="GENERAL" FontSize="11" FontWeight="Bold" Foreground="#71717a" Margin="0,0,0,8"/>
+                            <Border Background="#27272a" BorderBrush="#3f3f46" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Start MultiAudio with Windows" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                        <TextBlock Text="Automatically launch in tray when you log in." FontSize="11" Foreground="#a1a1aa"/>
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding StartWithWindows}" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- Honest About Audio Latency -->
+                            <TextBlock Text="HONEST AUDIO FACTS" FontSize="11" FontWeight="Bold" Foreground="#71717a" Margin="0,0,0,8"/>
+                            <Border Background="#202024" BorderBrush="#2e2e33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock Text="1. Bluetooth latency cannot be zero" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
+                                        <TextBlock Text="Bluetooth hardware codecs (SBC, AAC, LDAC) inherently require 40ms to 200ms of buffer delay. Software cannot eliminate this physical transmission time." 
+                                                   FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" Margin="0,2,0,0" LineHeight="15"/>
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock Text="2. All outputs align to the slowest device" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
+                                        <TextBlock Text="To keep multiple speakers perfectly in sync, MultiAudio delays faster speakers (e.g. wired or USB) to match the slowest Bluetooth or wireless device." 
+                                                   FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" Margin="0,2,0,0" LineHeight="15"/>
+                                    </StackPanel>
+
+                                    <StackPanel>
+                                        <TextBlock Text="3. Video lip-sync requires player delay offset" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
+                                        <TextBlock Text="When watching videos with aligned audio, picture will lead the sound. In players like VLC or MPC-HC, set an audio delay offset (e.g. -150 ms) so the picture waits for the audio." 
+                                                   FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" Margin="0,2,0,0" LineHeight="15"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="MultiAudio v1.0 • Low Latency Virtual Audio Relay" FontSize="10" Foreground="#52525b" HorizontalAlignment="Center" Margin="0,4,0,8"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

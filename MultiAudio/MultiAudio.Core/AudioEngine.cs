@@ -1,0 +1,474 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using NAudio.CoreAudioApi;
+using NAudio.Dmo;
+using NAudio.Wave;
+
+namespace MultiAudio.Core;
+
+public class AudioEngine : IAudioEngine, IMasterGainProvider
+{
+    private readonly MMDeviceEnumerator _deviceEnumerator;
+    private readonly AudioDeviceWatcher _deviceWatcher;
+    private readonly ConcurrentDictionary<string, OutputDevicePipeline> _pipelines = new();
+    private readonly object _engineLock = new();
+
+    private WasapiCapture? _capture;
+    private MMDevice? _captureDevice;
+    private System.Threading.Timer? _diagnosticsTimer;
+
+    private float _masterVolume = 1.0f;
+    private bool _masterMuted;
+    private BufferProfile _profile = BufferProfile.Balanced;
+    private bool _isStarted;
+    private bool _isDisposed;
+
+    // Capture telemetry
+    private int _captureChunksCounter;
+    private float _currentCaptureRms;
+
+    // Scratch buffer for capture conversion
+    private float[] _captureStereoBuffer = Array.Empty<float>();
+
+    public bool IsCableInputDefault { get; private set; }
+    public bool IsCableDevicesFound { get; private set; }
+    public bool IsRoutingActive => _isStarted && IsCableDevicesFound && IsCableInputDefault;
+
+    public float MasterVolume
+    {
+        get => _masterVolume;
+        set => _masterVolume = Math.Clamp(value, 0.0f, 1.0f);
+    }
+
+    public bool MasterMuted
+    {
+        get => _masterMuted;
+        set => _masterMuted = value;
+    }
+
+    public BufferProfile Profile
+    {
+        get => _profile;
+        set
+        {
+            if (_profile != value)
+            {
+                _profile = value;
+                ReconfigureProfileOnActivePipelines();
+            }
+        }
+    }
+
+    public event Action<bool>? DefaultDeviceChanged;
+    public event Action<string, DeviceStreamingState, string?>? DeviceStateChanged;
+    public event Action<string, float, float>? DeviceLevelsUpdated;
+    public event Action<DiagnosticsSnapshot>? DiagnosticsUpdated;
+    public event Action? DevicesListChanged;
+
+    public AudioEngine()
+    {
+        _deviceEnumerator = new MMDeviceEnumerator();
+        _deviceWatcher = new AudioDeviceWatcher(
+            _deviceEnumerator,
+            OnDefaultDeviceNotification,
+            OnDevicesListNotification
+        );
+
+        try
+        {
+            _deviceEnumerator.RegisterEndpointNotificationCallback(_deviceWatcher);
+        }
+        catch { }
+
+        CheckDefaultDevice();
+    }
+
+    public void Start()
+    {
+        lock (_engineLock)
+        {
+            if (_isDisposed || _isStarted) return;
+            _isStarted = true;
+
+            RefreshDevices();
+            InitializeCapture();
+
+            _diagnosticsTimer = new System.Threading.Timer(
+                OnDiagnosticsTimerTick,
+                null,
+                1000,
+                1000
+            );
+        }
+    }
+
+    public void Stop()
+    {
+        lock (_engineLock)
+        {
+            if (!_isStarted) return;
+            _isStarted = false;
+
+            _diagnosticsTimer?.Dispose();
+            _diagnosticsTimer = null;
+
+            StopCapture();
+
+            foreach (var pipeline in _pipelines.Values)
+            {
+                pipeline.Dispose();
+            }
+            _pipelines.Clear();
+        }
+    }
+
+    private void CheckDefaultDevice()
+    {
+        try
+        {
+            var defaultRender = _deviceEnumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            IsCableInputDefault = defaultRender != null && AudioFiltering.IsCableInput(defaultRender.FriendlyName);
+        }
+        catch
+        {
+            IsCableInputDefault = false;
+        }
+    }
+
+    private void OnDefaultDeviceNotification(bool isCableInput)
+    {
+        bool changed = IsCableInputDefault != isCableInput;
+        IsCableInputDefault = isCableInput;
+
+        if (changed)
+        {
+            DefaultDeviceChanged?.Invoke(isCableInput);
+
+            // If default changed away from CABLE Input, smoothly gate all outputs
+            // If default changed to CABLE Input, restore enabled outputs
+            lock (_engineLock)
+            {
+                foreach (var pipeline in _pipelines.Values)
+                {
+                    if (!isCableInput)
+                    {
+                        pipeline.SetEnabled(false);
+                    }
+                    else
+                    {
+                        // Restore pipeline's configured enabled state
+                        pipeline.SetEnabled(pipeline.Info.Enabled);
+                    }
+                }
+            }
+        }
+    }
+
+    private void OnDevicesListNotification()
+    {
+        RefreshDevices();
+        DevicesListChanged?.Invoke();
+    }
+
+    private void InitializeCapture()
+    {
+        StopCapture();
+
+        try
+        {
+            var captureEndpoints = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            _captureDevice = captureEndpoints.FirstOrDefault(d => AudioFiltering.IsCableOutput(d.FriendlyName));
+
+            if (_captureDevice == null)
+            {
+                IsCableDevicesFound = false;
+                return;
+            }
+
+            IsCableDevicesFound = true;
+            // 10ms WASAPI shared event-driven capture
+            _capture = new WasapiCapture(_captureDevice, useEventSync: true, audioBufferMillisecondsLength: 10);
+            _capture.DataAvailable += OnCaptureDataAvailable;
+            _capture.RecordingStopped += OnCaptureRecordingStopped;
+            _capture.StartRecording();
+        }
+        catch
+        {
+            IsCableDevicesFound = false;
+        }
+    }
+
+    private void StopCapture()
+    {
+        if (_capture != null)
+        {
+            try
+            {
+                _capture.DataAvailable -= OnCaptureDataAvailable;
+                _capture.RecordingStopped -= OnCaptureRecordingStopped;
+                _capture.StopRecording();
+                _capture.Dispose();
+            }
+            catch { }
+            _capture = null;
+        }
+    }
+
+    private void OnCaptureRecordingStopped(object? sender, StoppedEventArgs e)
+    {
+        if (_isStarted && !_isDisposed)
+        {
+            // If capture failed unexpectedly, retry opening
+            InitializeCapture();
+        }
+    }
+
+    private void OnCaptureDataAvailable(object? sender, WaveInEventArgs e)
+    {
+        if (e.BytesRecorded <= 0 || _capture == null) return;
+
+        Interlocked.Increment(ref _captureChunksCounter);
+
+        var fmt = _capture.WaveFormat;
+        int bytesPerSample = fmt.BitsPerSample / 8;
+        int channels = fmt.Channels;
+        int blockAlign = fmt.BlockAlign > 0 ? fmt.BlockAlign : bytesPerSample * channels;
+        int frames = e.BytesRecorded / blockAlign;
+        if (frames <= 0) return;
+
+        int requiredStereoSamples = frames * 2;
+        if (_captureStereoBuffer.Length < requiredStereoSamples)
+        {
+            _captureStereoBuffer = new float[requiredStereoSamples];
+        }
+
+        byte[] rawBuffer = e.Buffer;
+        bool isFloat = AudioFormatHelper.IsFloatFormat(fmt);
+
+        double sumSquares = 0.0;
+
+        for (int f = 0; f < frames; f++)
+        {
+            float leftSample;
+            float rightSample;
+
+            if (isFloat && fmt.BitsPerSample == 32)
+            {
+                int baseByte = f * blockAlign;
+                leftSample = BitConverter.ToSingle(rawBuffer, baseByte);
+                rightSample = channels > 1 ? BitConverter.ToSingle(rawBuffer, baseByte + 4) : leftSample;
+            }
+            else if (fmt.BitsPerSample == 16)
+            {
+                int baseByte = f * blockAlign;
+                short l = BitConverter.ToInt16(rawBuffer, baseByte);
+                short r = channels > 1 ? BitConverter.ToInt16(rawBuffer, baseByte + 2) : l;
+                leftSample = l / 32768.0f;
+                rightSample = r / 32768.0f;
+            }
+            else if (fmt.BitsPerSample == 24)
+            {
+                int baseByte = f * blockAlign;
+                int l = rawBuffer[baseByte] | (rawBuffer[baseByte + 1] << 8) | ((sbyte)rawBuffer[baseByte + 2] << 16);
+                int r = channels > 1
+                    ? (rawBuffer[baseByte + 3] | (rawBuffer[baseByte + 4] << 8) | ((sbyte)rawBuffer[baseByte + 5] << 16))
+                    : l;
+                leftSample = l / 8388608.0f;
+                rightSample = r / 8388608.0f;
+            }
+            else if (fmt.BitsPerSample == 32)
+            {
+                int baseByte = f * blockAlign;
+                int l = BitConverter.ToInt32(rawBuffer, baseByte);
+                int r = channels > 1 ? BitConverter.ToInt32(rawBuffer, baseByte + 4) : l;
+                leftSample = l / 2147483648.0f;
+                rightSample = r / 2147483648.0f;
+            }
+            else
+            {
+                leftSample = 0.0f;
+                rightSample = 0.0f;
+            }
+
+            _captureStereoBuffer[f * 2] = leftSample;
+            _captureStereoBuffer[f * 2 + 1] = rightSample;
+
+            sumSquares += leftSample * leftSample + rightSample * rightSample;
+        }
+
+        _currentCaptureRms = (float)Math.Sqrt(sumSquares / (frames * 2));
+
+        // Push captured audio to all eligible device pipelines
+        foreach (var pipeline in _pipelines.Values)
+        {
+            pipeline.PushAudio(_captureStereoBuffer, requiredStereoSamples);
+        }
+    }
+
+    public void RefreshDevices()
+    {
+        lock (_engineLock)
+        {
+            CheckDefaultDevice();
+
+            MMDeviceCollection renderEndpoints;
+            try
+            {
+                renderEndpoints = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+            }
+            catch
+            {
+                return;
+            }
+
+            string? captureId = _captureDevice?.ID;
+            var activeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var device in renderEndpoints)
+            {
+                string id = device.ID;
+                string name = device.FriendlyName;
+
+                // Filtering: exclude CABLE, VB-Audio, FxSound, and capture device
+                if (AudioFiltering.ShouldExcludeEndpoint(name, id, captureId))
+                {
+                    continue;
+                }
+
+                activeIds.Add(id);
+
+                if (!_pipelines.ContainsKey(id))
+                {
+                    try
+                    {
+                        var pipeline = new OutputDevicePipeline(
+                            device,
+                            this,
+                            _profile,
+                            stateChangedCallback: (dId, state, err) => DeviceStateChanged?.Invoke(dId, state, err),
+                            levelsUpdatedCallback: (dId, peak, rms) => DeviceLevelsUpdated?.Invoke(dId, peak, rms)
+                        );
+                        _pipelines[id] = pipeline;
+                    }
+                    catch { }
+                }
+            }
+
+            // Remove pipelines for devices that are no longer active
+            var removedIds = _pipelines.Keys.Where(k => !activeIds.Contains(k)).ToList();
+            foreach (var id in removedIds)
+            {
+                if (_pipelines.TryRemove(id, out var pipeline))
+                {
+                    pipeline.Dispose();
+                }
+            }
+
+            // Also recheck CABLE capture device presence
+            if (_capture == null && _isStarted)
+            {
+                InitializeCapture();
+            }
+        }
+    }
+
+    public IReadOnlyList<DeviceOutputInfo> GetDevices()
+    {
+        return _pipelines.Values.Select(p => p.Info).ToList();
+    }
+
+    public void SetDeviceEnabled(string deviceId, bool enabled)
+    {
+        if (_pipelines.TryGetValue(deviceId, out var pipeline))
+        {
+            pipeline.SetEnabled(enabled);
+        }
+    }
+
+    public void SetDeviceVolume(string deviceId, float volume)
+    {
+        if (_pipelines.TryGetValue(deviceId, out var pipeline))
+        {
+            pipeline.SetVolume(volume);
+        }
+    }
+
+    public void SetDeviceMuted(string deviceId, bool muted)
+    {
+        if (_pipelines.TryGetValue(deviceId, out var pipeline))
+        {
+            pipeline.SetMuted(muted);
+        }
+    }
+
+    public void SetDeviceDelay(string deviceId, double delayMs)
+    {
+        if (_pipelines.TryGetValue(deviceId, out var pipeline))
+        {
+            pipeline.SetDelay(delayMs);
+        }
+    }
+
+    public void ResetDevice(string deviceId)
+    {
+        if (_pipelines.TryGetValue(deviceId, out var pipeline))
+        {
+            pipeline.Reset(_profile);
+        }
+    }
+
+    private void ReconfigureProfileOnActivePipelines()
+    {
+        lock (_engineLock)
+        {
+            foreach (var pipeline in _pipelines.Values)
+            {
+                pipeline.Reset(_profile);
+            }
+        }
+    }
+
+    private void OnDiagnosticsTimerTick(object? state)
+    {
+        if (!_isStarted || _isDisposed) return;
+
+        int chunksPerSecond = Interlocked.Exchange(ref _captureChunksCounter, 0);
+
+        var snapshot = new DiagnosticsSnapshot
+        {
+            CaptureRms = _currentCaptureRms,
+            ChunksPerSecond = chunksPerSecond,
+            Devices = _pipelines.ToDictionary(kvp => kvp.Key, kvp => new DeviceDiagnostics
+            {
+                BufferFillPercent = kvp.Value.Diagnostics.BufferFillPercent,
+                Underruns = kvp.Value.Diagnostics.Underruns,
+                Overflows = kvp.Value.Diagnostics.Overflows,
+                ResampleRatio = kvp.Value.Diagnostics.ResampleRatio
+            })
+        };
+
+        DiagnosticsUpdated?.Invoke(snapshot);
+    }
+
+    public void Dispose()
+    {
+        lock (_engineLock)
+        {
+            if (_isDisposed) return;
+            _isDisposed = true;
+
+            Stop();
+
+            try
+            {
+                _deviceEnumerator.UnregisterEndpointNotificationCallback(_deviceWatcher);
+            }
+            catch { }
+
+            _deviceEnumerator.Dispose();
+        }
+    }
+}

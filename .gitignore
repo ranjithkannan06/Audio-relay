@@ -3,6 +3,8 @@
 # Temporary workspace directories (to be deleted, but ignored just in case)
 .tmp-audio-relay/
 .repo-temp/
+.agents/
+
 
 # Python files
 **/__pycache__/
@@ -37,4 +39,19 @@ desktop.ini
 .env
 .venv
 venv/
+
+# VB-CABLE Driver files
+VBCABLE*
+*.zip
+
+# .NET Build outputs
+**/bin/
+**/obj/
+**/publish/
+*.exe
+*.dll
+*.pdb
+*.user
+
+
 

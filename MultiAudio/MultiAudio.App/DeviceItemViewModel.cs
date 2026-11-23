@@ -1,0 +1,253 @@
+using System;
+using System.Windows.Input;
+using System.Windows.Media;
+using MultiAudio.Core;
+using Brush = System.Windows.Media.Brush;
+using Color = System.Windows.Media.Color;
+using Brushes = System.Windows.Media.Brushes;
+
+namespace MultiAudio.App;
+
+public class DeviceItemViewModel : ViewModelBase
+{
+    private readonly IAudioEngine _engine;
+    private bool _enabled;
+    private float _volume;
+    private bool _muted;
+    private double _delayMs;
+    private DeviceStreamingState _state;
+    private string? _lastError;
+    private float _pendingPeak;
+    private float _pendingRms;
+    private float _currentDisplayLevel;
+
+    public string Id { get; }
+    public string Name { get; }
+    public int SampleRate { get; }
+    public int BitsPerSample { get; }
+    public int Channels { get; }
+    public double DriverLatencyMs { get; }
+    public double? MeasuredLatencyMs { get; private set; }
+    public DateTime? MeasuredDate { get; private set; }
+
+    public string FormatLabel => $"{SampleRate / 1000.0:0.#} kHz, {BitsPerSample}-bit";
+
+    public string DriverLatencyBadge => $"Driver: {DriverLatencyMs:F0} ms";
+
+    public string MeasuredLatencyBadge => MeasuredLatencyMs.HasValue
+        ? $"Measured: {MeasuredLatencyMs.Value:F0} ms"
+        : "Measured: not measured";
+
+    public string MeasuredTooltip => MeasuredDate.HasValue
+        ? $"Measured on {MeasuredDate.Value:yyyy-MM-dd HH:mm}"
+        : "No round-trip calibration recorded yet";
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (SetProperty(ref _enabled, value))
+            {
+                _engine.SetDeviceEnabled(Id, value);
+                if (!value)
+                {
+                    _currentDisplayLevel = 0;
+                    OnPropertyChanged(nameof(LevelWidthPercent));
+                }
+            }
+        }
+    }
+
+    public float Volume
+    {
+        get => _volume;
+        set
+        {
+            var clamped = Math.Clamp(value, 0f, 1f);
+            if (SetProperty(ref _volume, clamped))
+            {
+                _engine.SetDeviceVolume(Id, clamped);
+                OnPropertyChanged(nameof(VolumePercent));
+                OnPropertyChanged(nameof(VolumePercentText));
+            }
+        }
+    }
+
+    public double VolumePercent
+    {
+        get => Math.Round(_volume * 100);
+        set => Volume = (float)(value / 100.0);
+    }
+
+    public string VolumePercentText => $"{VolumePercent:0}%";
+
+    public bool Muted
+    {
+        get => _muted;
+        set
+        {
+            if (SetProperty(ref _muted, value))
+            {
+                _engine.SetDeviceMuted(Id, value);
+                OnPropertyChanged(nameof(MuteIcon));
+            }
+        }
+    }
+
+    public string MuteIcon => _muted ? "🔇" : "🔊";
+
+    public double DelayMs
+    {
+        get => _delayMs;
+        set
+        {
+            var clamped = Math.Clamp(Math.Round(value), 0.0, 1000.0);
+            if (SetProperty(ref _delayMs, clamped))
+            {
+                _engine.SetDeviceDelay(Id, clamped);
+                OnPropertyChanged(nameof(DelayText));
+            }
+        }
+    }
+
+    public string DelayText
+    {
+        get => $"{_delayMs:0}";
+        set
+        {
+            if (double.TryParse(value, out var d))
+            {
+                DelayMs = d;
+            }
+            else
+            {
+                OnPropertyChanged(nameof(DelayText));
+            }
+        }
+    }
+
+    public DeviceStreamingState State
+    {
+        get => _state;
+        set
+        {
+            if (SetProperty(ref _state, value))
+            {
+                OnPropertyChanged(nameof(StateText));
+                OnPropertyChanged(nameof(StateBrush));
+                OnPropertyChanged(nameof(StateBackground));
+            }
+        }
+    }
+
+    public string StateText => State switch
+    {
+        DeviceStreamingState.Playing => "Playing",
+        DeviceStreamingState.Gated => "Gated",
+        DeviceStreamingState.Resetting => "Resetting",
+        DeviceStreamingState.Error => "Error",
+        _ => State.ToString()
+    };
+
+    public Brush StateBrush => State switch
+    {
+        DeviceStreamingState.Playing => new SolidColorBrush(Color.FromRgb(34, 197, 94)),   // #22c55e (green)
+        DeviceStreamingState.Gated => new SolidColorBrush(Color.FromRgb(161, 161, 170)), // #a1a1aa (gray)
+        DeviceStreamingState.Resetting => new SolidColorBrush(Color.FromRgb(245, 158, 11)), // #f59e0b (amber)
+        DeviceStreamingState.Error => new SolidColorBrush(Color.FromRgb(239, 68, 68)),    // #ef4444 (red)
+        _ => Brushes.Gray
+    };
+
+    public Brush StateBackground => State switch
+    {
+        DeviceStreamingState.Playing => new SolidColorBrush(Color.FromArgb(40, 34, 197, 94)),
+        DeviceStreamingState.Gated => new SolidColorBrush(Color.FromArgb(40, 161, 161, 170)),
+        DeviceStreamingState.Resetting => new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)),
+        DeviceStreamingState.Error => new SolidColorBrush(Color.FromArgb(40, 239, 68, 68)),
+        _ => Brushes.Transparent
+    };
+
+    public string? LastError
+    {
+        get => _lastError;
+        set => SetProperty(ref _lastError, value);
+    }
+
+    public double LevelWidthPercent => Math.Clamp(_currentDisplayLevel * 100.0, 0.0, 100.0);
+
+    public ICommand DecreaseDelayCommand { get; }
+    public ICommand IncreaseDelayCommand { get; }
+    public ICommand ToggleMuteCommand { get; }
+    public ICommand ResetCommand { get; }
+
+    public DeviceItemViewModel(DeviceOutputInfo info, IAudioEngine engine)
+    {
+        _engine = engine;
+        Id = info.Id;
+        Name = info.Name;
+        SampleRate = info.SampleRate;
+        BitsPerSample = info.BitsPerSample;
+        Channels = info.Channels;
+        DriverLatencyMs = info.DriverLatencyMs;
+        MeasuredLatencyMs = info.MeasuredLatencyMs;
+        MeasuredDate = info.MeasuredDate;
+
+        _enabled = info.Enabled;
+        _volume = info.Volume;
+        _muted = info.Muted;
+        _delayMs = info.DelayMs;
+        _state = info.State;
+        _lastError = info.LastError;
+
+        DecreaseDelayCommand = new RelayCommand(() => DelayMs -= 5.0);
+        IncreaseDelayCommand = new RelayCommand(() => DelayMs += 5.0);
+        ToggleMuteCommand = new RelayCommand(() => Muted = !Muted);
+        ResetCommand = new RelayCommand(Reset);
+    }
+
+    public void UpdatePendingLevels(float peak, float rms)
+    {
+        _pendingPeak = peak;
+        _pendingRms = rms;
+    }
+
+    public void FlushLevels()
+    {
+        if (!_enabled || _muted)
+        {
+            if (_currentDisplayLevel > 0.001f)
+            {
+                _currentDisplayLevel = 0;
+                OnPropertyChanged(nameof(LevelWidthPercent));
+            }
+            return;
+        }
+
+        // Smooth decay/attack for visual meter
+        float target = Math.Max(_pendingPeak, _pendingRms);
+        if (target < 0) target = 0;
+        if (target > 1) target = 1;
+
+        if (target >= _currentDisplayLevel)
+            _currentDisplayLevel = target;
+        else
+            _currentDisplayLevel = _currentDisplayLevel * 0.75f + target * 0.25f;
+
+        OnPropertyChanged(nameof(LevelWidthPercent));
+    }
+
+    public void UpdateState(DeviceStreamingState state, string? error)
+    {
+        State = state;
+        LastError = error;
+    }
+
+    public void Reset()
+    {
+        Volume = 1.0f;
+        Muted = false;
+        DelayMs = 0.0;
+        _engine.ResetDevice(Id);
+    }
+}
