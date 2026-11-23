@@ -738,3 +738,54 @@ python measure_latency.py --check
 5. **Validation**:
    - `node -c web/script.js`: Clean exit code 0.
    - Comprehensive multi-file verification test: 14/14 checks PASSED.
+
+
+---
+
+# Handoff Notes: Agent A (signal-fix)
+
+## Ownership & Target Subsystems
+- **Owner Files**: `audio_outputs.py`, `server.py` (capture logic), `audio_output_config.json`
+- **Scope**: Master volume default, feedback prevention filtering, zero-teardown OFF device silence.
+
+## Completed Changes
+1. **Master Volume Default**:
+   - `MultiOutputEngine.__init__()` and `audio_output_config.json` set `master_volume = 1.0`.
+   - `_load_config()` defaults `master_volume` to 1.0 if missing or 0.0 (unless explicitly muted via `master_muted: True`).
+2. **Device Filtering & Feedback Prevention**:
+   - `is_blacklisted_playback_device()`: strictly filters out active loopback capture source, "cable", "vb-audio", and "fxsound".
+   - `MultiOutputEngine.devices()` excludes all blacklisted endpoints from playback enumeration.
+   - `_open_stream_for_device()` guards against opening blacklisted endpoints.
+   - `server.py` synchronizes `output_engine.active_loopback_device` during capture and gates blacklisted streams on start.
+3. **OFF Device Silence & Acoustic Level Meters**:
+   - In `AudioDeviceStream._callback()`: when a device is OFF (`selected: False` or `state == "gated"`), outputs digital silence (`outdata.fill(0.0)`) and sets `peak_level = 0.0`, `rms_level = 0.0`.
+   - Peak and RMS levels are calculated strictly on processed output samples after gain, muting, and gating.
+   - Added `@property state` on `AudioDeviceStream` mapping to `fsm_state`.
+4. **Verification**:
+   - Focused unit test `test_signal_fix.py`: 3/3 checks PASSED in 0.027s.
+   - Full regression suite (11 tests across 5 modules): 11/11 PASSED in 0.161s.
+
+---
+
+# Handoff Notes: Agent B (controls-wiring)
+
+## Overview & Ownership
+- **Owner Files**: `web/script.js`, `web/style.css`, `web/index.html`, matching routes in `server.py`, `notes/controls-trace.md`
+- **Scope**: Device card controls end-to-end tracing, 50ms debounced Volume & Delay payload fix, Solo Play isolation & restore, driver vs acoustic calibrated latency display.
+
+## Key Changes Completed
+1. **End-to-End Controls Tracing (`notes/controls-trace.md`)**:
+   - Traced all 8 controls: Volume slider/input, Mute toggle, Delay slider/input, Test Tone, Solo Play, Re-calibrate, Reset, Confirm Audible.
+2. **Volume & Delay Debounce (50 ms)**:
+   - Volume slider & new number box (`.output-volume-input`) and Delay slider & number box debounced to 50ms; payload strictly sends `{ id, volume, offset_ms }` to `POST /api/audio_outputs/configure`.
+3. **Solo Play Implementation**:
+   - Clicking Solo sets active styling (`.is-solo`, `.has-solo-active`, badge & tooltip `Solo (Mutes other outputs)`), unmutes & selects target output, and mutes all other active outputs via `/api/audio_outputs/configure`.
+   - Re-clicking restores pre-solo muted and selected states across all outputs.
+4. **Latency Label Update**:
+   - Changed "XXms Latency" to "XXms (Driver reported)" unless measured by `measure_latency.py`, in which case displays "XXms (Acoustic calibrated)".
+5. **Backend Calibration Routes (`server.py`)**:
+   - Added `load_latency_calibration()` annotating `acoustic_calibrated`, `POST /api/latency/calibrate/play`, and `GET /latency_calibration_results.json`.
+
+## Verification
+- JS Syntax Check: `node -c web/script.js` PASSED.
+- Focused Test: `python test_controls_wiring.py` PASSED all assertions.

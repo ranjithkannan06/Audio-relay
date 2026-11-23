@@ -87,6 +87,9 @@ const STATE = {
   delayDebounceTimers: {},
   localVerifiedDevices: new Set(),
   resettingDevices: new Set(),
+  soloDeviceId: null,
+  preSoloState: null,
+  calibrationMap: {},
 
   /** Mobile Autoplay unlock status */
   isAudioUnlocked: false,
@@ -3040,6 +3043,30 @@ function updateAllDeviceLevelMeters(peak) {
   });
 }
 
+function formatDeviceLatencyBadge(d) {
+  const isAcoustic = Boolean(
+    d.acoustic_calibrated ||
+    (STATE.calibrationMap && (STATE.calibrationMap[d.name]?.calibrated || STATE.calibrationMap[d.id]?.calibrated))
+  );
+
+  if (isAcoustic) {
+    const latMs = (d.acoustic_latency_ms !== undefined && d.acoustic_latency_ms !== null)
+      ? Math.round(d.acoustic_latency_ms)
+      : (STATE.calibrationMap && (STATE.calibrationMap[d.name]?.mean_ms || STATE.calibrationMap[d.id]?.mean_ms)
+        ? Math.round(STATE.calibrationMap[d.name]?.mean_ms || STATE.calibrationMap[d.id]?.mean_ms)
+        : (d.latency ? Math.round(d.latency.current_ms) : (d.offset_ms || 0)));
+    return `<span class="status-pill status-excellent" title="Acoustically calibrated via microphone chirp in measure_latency.py">${latMs}ms (Acoustic calibrated)</span>`;
+  }
+
+  if (d.latency && d.latency.current_ms !== undefined && d.latency.current_ms !== null) {
+    const curMs = Math.round(d.latency.current_ms);
+    const pillClass = d.latency.status === 'Excellent' ? 'excellent' : 'good';
+    return `<span class="status-pill status-${pillClass}" title="Hardware driver reported buffer latency">${curMs}ms (Driver reported)</span>`;
+  }
+
+  return `<span class="status-pill status-unavailable">Playback Inactive</span>`;
+}
+
 function renderPhysicalOutputs(devices, state = {}) {
   const list = document.getElementById('audio-output-list');
   if (!list) return;
@@ -3140,15 +3167,92 @@ function renderPhysicalOutputs(devices, state = {}) {
       const battStr = (d.battery_percent !== null && d.battery_percent !== undefined) ?
         `<span class="bt-battery-pill">🔋 ${d.battery_percent}%</span>` : '';
 
-      const latInfo = d.latency ?
-        `<span class="status-pill status-${d.latency.status === 'Excellent' ? 'excellent' : 'good'}">${Math.round(d.latency.current_ms)}ms Latency</span>` :
-        `<span class="status-pill status-unavailable">Playback Inactive</span>`;
+      const latInfo = formatDeviceLatencyBadge(d);
+
+      const handleSoloToggle = async () => {
+        if (STATE.soloDeviceId === d.id) {
+          // Restore previous mute/selection states
+          STATE.soloDeviceId = null;
+          const previous = STATE.preSoloState || {};
+          STATE.preSoloState = null;
+
+          for (const dev of (STATE.lastOutputDevices || [])) {
+            const prev = previous[dev.id];
+            if (prev) {
+              dev.muted = prev.muted;
+              dev.selected = prev.selected;
+            } else {
+              dev.muted = false;
+            }
+            const devOffset = dev.offset_ms !== undefined ? dev.offset_ms : (dev.sync_offset_ms || 0);
+            await fetch('/api/audio_outputs/configure', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: dev.id,
+                muted: dev.muted,
+                selected: dev.selected,
+                volume: dev.volume !== undefined ? dev.volume : 0.8,
+                offset_ms: devOffset
+              })
+            }).catch(console.warn);
+          }
+          Toast.show('Solo Deactivated', 'Restored previous audio output mix.', 'info');
+        } else {
+          // Snapshot previous mute/selection states
+          STATE.preSoloState = {};
+          for (const dev of (STATE.lastOutputDevices || [])) {
+            STATE.preSoloState[dev.id] = {
+              muted: Boolean(dev.muted),
+              selected: Boolean(dev.selected)
+            };
+          }
+          STATE.soloDeviceId = d.id;
+          d.muted = false;
+          d.selected = true;
+
+          const myOffset = d.offset_ms !== undefined ? d.offset_ms : (d.sync_offset_ms || 0);
+          await fetch('/api/audio_outputs/configure', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: d.id,
+              muted: false,
+              selected: true,
+              volume: d.volume !== undefined ? d.volume : 0.8,
+              offset_ms: myOffset
+            })
+          }).catch(console.warn);
+
+          for (const dev of (STATE.lastOutputDevices || [])) {
+            if (dev.id !== d.id) {
+              dev.muted = true;
+              const otherOffset = dev.offset_ms !== undefined ? dev.offset_ms : (dev.sync_offset_ms || 0);
+              await fetch('/api/audio_outputs/configure', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  id: dev.id,
+                  muted: true,
+                  volume: dev.volume !== undefined ? dev.volume : 0.8,
+                  offset_ms: otherOffset
+                })
+              }).catch(console.warn);
+            }
+          }
+          Toast.show('Solo Active', `Soloing ${d.name}. Other outputs muted.`, 'info');
+        }
+
+        if (STATE.lastOutputDevices) {
+          renderPhysicalOutputs(STATE.lastOutputDevices, { devices: STATE.lastOutputDevices });
+        }
+      };
 
       let card = cardsGrid.querySelector(`.audio-output-card[data-id="${CSS.escape(d.id)}"]`);
 
       if (!card) {
         card = document.createElement('article');
-        card.className = 'audio-output-card';
+        card.className = `audio-output-card ${STATE.soloDeviceId === d.id ? 'has-solo-active' : ''} ${Boolean(STATE.soloDeviceId && STATE.soloDeviceId !== d.id) ? 'solo-muted' : ''}`;
         card.dataset.id = d.id;
 
         card.innerHTML = `
@@ -3163,6 +3267,7 @@ function renderPhysicalOutputs(devices, state = {}) {
             <div class="output-header-badges">
               <span class="card-battery-slot">${battStr}</span>
               <span class="${stateBadgeClass}" title="${stateBadgeTooltip}">${stateBadgeText}</span>
+              <span class="solo-badge ${STATE.soloDeviceId === d.id ? '' : 'hidden'}" title="Solo (Mutes other outputs)">Solo (Mutes other outputs)</span>
               <span class="verification-badge ${isVerified ? 'status-verified' : 'status-unverified'}" title="${isVerified ? 'Audible playback confirmed by ear' : 'Not yet confirmed by ear; please run test tone'}">
                 ${isVerified ? '✓ Verified (Audible)' : '⚠ Unverified'}
               </span>
@@ -3199,7 +3304,10 @@ function renderPhysicalOutputs(devices, state = {}) {
           <div class="output-volume-control">
             <div class="volume-control-header">
               <span class="volume-control-title">Volume:</span>
-              <span class="output-volume-val">${Math.round((d.volume !== undefined ? d.volume : 0.8) * 100)}%</span>
+              <div class="volume-badge-group">
+                <span class="output-volume-val">${Math.round((d.volume !== undefined ? d.volume : 0.8) * 100)}%</span>
+                <input type="number" class="output-volume-input" min="0" max="100" step="1" value="${Math.round((d.volume !== undefined ? d.volume : 0.8) * 100)}" aria-label="Volume percentage input">
+              </div>
             </div>
             <input class="output-volume" type="range" min="0" max="100" value="${Math.round((d.volume !== undefined ? d.volume : 0.8) * 100)}" aria-label="Volume percentage">
           </div>
@@ -3231,16 +3339,24 @@ function renderPhysicalOutputs(devices, state = {}) {
               ${isVerified ? '✅ Confirmed Audible' : 'Confirm I Hear This'}
             </button>
             <button type="button" class="output-reset" title="Recover stuck hardware stream">↺ Reset</button>
-            <button type="button" class="output-play-one">Solo Play</button>
+            <button type="button" class="output-solo ${STATE.soloDeviceId === d.id ? 'is-solo' : ''}" title="Solo (Mutes other outputs)">
+              ${STATE.soloDeviceId === d.id ? 'Solo Active' : 'Solo Play'}
+            </button>
           </div>
         `;
 
         const updateConfig = async (values) => {
           try {
+            const payload = {
+              id: d.id,
+              volume: d.volume !== undefined ? d.volume : 0.8,
+              offset_ms: d.offset_ms !== undefined ? d.offset_ms : (d.sync_offset_ms || 0),
+              ...values
+            };
             const res = await fetch('/api/audio_outputs/configure', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ id: d.id, ...values })
+              body: JSON.stringify(payload)
             });
             const resData = await res.json();
             if (resData.errors && resData.errors[d.id]) {
@@ -3288,20 +3404,36 @@ function renderPhysicalOutputs(devices, state = {}) {
           updateConfig({ selected: isChecked });
         };
 
-        // Volume slider (0 - 100%, debounced 50ms)
+        // Volume slider & number input (0 - 100%, debounced 50ms)
         const volSlider = card.querySelector('.output-volume');
+        const volInput = card.querySelector('.output-volume-input');
         const volVal = card.querySelector('.output-volume-val');
-        volSlider.oninput = e => {
-          const v = Number(e.target.value);
-          if (volVal) volVal.textContent = `${v}%`;
-          d.volume = v / 100;
+
+        const handleVolumeChange = (newVal) => {
+          const clamped = Math.max(0, Math.min(100, Math.round(Number(newVal) || 0)));
+          if (volSlider) volSlider.value = clamped;
+          if (volInput) volInput.value = clamped;
+          if (volVal) volVal.textContent = `${clamped}%`;
+          d.volume = clamped / 100;
           if (STATE.volumeDebounceTimers[d.id]) {
             clearTimeout(STATE.volumeDebounceTimers[d.id]);
           }
           STATE.volumeDebounceTimers[d.id] = setTimeout(() => {
-            updateConfig({ volume: v / 100 });
+            updateConfig({
+              id: d.id,
+              volume: d.volume,
+              offset_ms: d.offset_ms !== undefined ? d.offset_ms : (d.sync_offset_ms || 0)
+            });
           }, 50);
         };
+
+        if (volSlider) volSlider.oninput = e => handleVolumeChange(e.target.value);
+        if (volInput) {
+          volInput.oninput = e => {
+            if (e.target.value !== '') handleVolumeChange(e.target.value);
+          };
+          volInput.onchange = e => handleVolumeChange(e.target.value);
+        }
 
         const muteBtn = card.querySelector('.output-mute');
         muteBtn.onclick = async e => {
@@ -3321,16 +3453,16 @@ function renderPhysicalOutputs(devices, state = {}) {
           await updateConfig({ muted: d.muted });
         };
 
-        // Delay slider (0 - 500 ms, step 5 ms, debounced 80ms)
+        // Delay slider & number box (0 - 500 ms, step 5 ms, debounced 50ms)
         const offsetSlider = card.querySelector('.output-offset-slider');
         const offsetInput = card.querySelector('.output-offset-input');
         const offsetBadge = card.querySelector('.output-offset-badge');
 
         const handleOffsetChange = (newVal) => {
           const clamped = Math.max(0, Math.min(500, Math.round(Number(newVal) || 0)));
-          offsetSlider.value = clamped;
-          offsetInput.value = clamped;
-          offsetBadge.textContent = `+${clamped} ms`;
+          if (offsetSlider) offsetSlider.value = clamped;
+          if (offsetInput) offsetInput.value = clamped;
+          if (offsetBadge) offsetBadge.textContent = `+${clamped} ms`;
           d.offset_ms = clamped;
           d.sync_offset_ms = clamped;
 
@@ -3342,15 +3474,21 @@ function renderPhysicalOutputs(devices, state = {}) {
             clearTimeout(STATE.delayDebounceTimers[d.id]);
           }
           STATE.delayDebounceTimers[d.id] = setTimeout(() => {
-            updateConfig({ offset_ms: clamped });
+            updateConfig({
+              id: d.id,
+              volume: d.volume !== undefined ? d.volume : 0.8,
+              offset_ms: clamped
+            });
           }, 50);
         };
 
-        offsetSlider.oninput = e => handleOffsetChange(e.target.value);
-        offsetInput.oninput = e => {
-          if (e.target.value !== '') handleOffsetChange(e.target.value);
-        };
-        offsetInput.onchange = e => handleOffsetChange(e.target.value);
+        if (offsetSlider) offsetSlider.oninput = e => handleOffsetChange(e.target.value);
+        if (offsetInput) {
+          offsetInput.oninput = e => {
+            if (e.target.value !== '') handleOffsetChange(e.target.value);
+          };
+          offsetInput.onchange = e => handleOffsetChange(e.target.value);
+        }
 
         // 🔊 Test Tone: 1-second 440 Hz beep
         const testBtn = card.querySelector('.output-test');
@@ -3489,13 +3627,10 @@ function renderPhysicalOutputs(devices, state = {}) {
           };
         }
 
-        card.querySelector('.output-play-one').onclick = async () => {
-          await fetch('/api/output_play', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'individual', device_id: d.id })
-          });
-        };
+        const soloBtn = card.querySelector('.output-solo, .output-play-one');
+        if (soloBtn) {
+          soloBtn.onclick = handleSoloToggle;
+        }
 
         cardsGrid.appendChild(card);
       } else {
@@ -3506,12 +3641,16 @@ function renderPhysicalOutputs(devices, state = {}) {
         }
 
         const volSlider = card.querySelector('.output-volume');
+        const volInput = card.querySelector('.output-volume-input');
         const volVal = card.querySelector('.output-volume-val');
         const curVolPct = Math.round((d.volume !== undefined ? d.volume : 0.8) * 100);
         if (volSlider && document.activeElement !== volSlider) {
           volSlider.value = curVolPct;
         }
-        if (volVal && document.activeElement !== volSlider) {
+        if (volInput && document.activeElement !== volInput) {
+          volInput.value = curVolPct;
+        }
+        if (volVal && document.activeElement !== volSlider && document.activeElement !== volInput) {
           volVal.textContent = `${curVolPct}%`;
         }
 
@@ -3533,6 +3672,21 @@ function renderPhysicalOutputs(devices, state = {}) {
         if (offsetBadge && document.activeElement !== offsetSlider && document.activeElement !== offsetInput) {
           offsetBadge.textContent = `+${offsetVal} ms`;
         }
+
+        const soloBtn = card.querySelector('.output-solo, .output-play-one');
+        const isSolo = STATE.soloDeviceId === d.id;
+        if (soloBtn) {
+          soloBtn.onclick = handleSoloToggle;
+          soloBtn.classList.toggle('is-solo', isSolo);
+          soloBtn.textContent = isSolo ? 'Solo Active' : 'Solo Play';
+          soloBtn.title = 'Solo (Mutes other outputs)';
+        }
+        const soloBadge = card.querySelector('.solo-badge');
+        if (soloBadge) {
+          soloBadge.classList.toggle('hidden', !isSolo);
+        }
+        card.classList.toggle('has-solo-active', isSolo);
+        card.classList.toggle('solo-muted', Boolean(STATE.soloDeviceId && !isSolo));
 
         // Live FSM state badge update
         const stateBadge = card.querySelector('.output-live-state');
@@ -3887,6 +4041,19 @@ const AcousticSyncManager = {
       if (res.ok) {
         calib = await res.json();
         this.data = calib;
+        if (calib && Array.isArray(calib.devices)) {
+          calib.devices.forEach(cd => {
+            if (!cd.error && (cd.mean_latency_ms || 0) > 0) {
+              const info = {
+                calibrated: true,
+                mean_ms: cd.mean_latency_ms,
+                offset_ms: cd.calculated_delay_offset_ms || 0
+              };
+              if (cd.name) STATE.calibrationMap[cd.name] = info;
+              if (cd.index !== undefined) STATE.calibrationMap[String(cd.index)] = info;
+            }
+          });
+        }
       }
     } catch (_) {}
 

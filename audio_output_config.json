@@ -1,5 +1,5 @@
 {
-  "master_volume": 0.0,
+  "master_volume": 1.0,
   "master_muted": false,
   "profile": "low-latency",
   "devices": {
@@ -50,6 +50,12 @@
       "muted": false,
       "selected": false,
       "offset_ms": 0.0
+    },
+    "14": {
+      "volume": 0.85,
+      "muted": false,
+      "selected": false,
+      "offset_ms": 120.0
     }
   }
 }

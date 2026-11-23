@@ -2512,6 +2512,77 @@ body.reduced-motion .ambient-mesh {
   color: #ff8080;
 }
 
+/* Solo Play button states */
+.audio-output-actions .output-solo,
+.audio-output-actions .output-play-one {
+  background: rgba(255, 255, 255, 0.06);
+  color: #dcdce2;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 6px;
+  padding: 6px 11px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.audio-output-actions .output-solo:hover:not(:disabled),
+.audio-output-actions .output-play-one:hover:not(:disabled) {
+  background: rgba(255, 215, 0, 0.15);
+  border-color: #ffd700;
+  color: #ffeb3b;
+}
+.audio-output-actions .output-solo.is-solo,
+.audio-output-actions .output-play-one.is-solo {
+  background: #ffd700;
+  color: #111;
+  border-color: #ffc107;
+  font-weight: 700;
+  box-shadow: 0 0 10px rgba(255, 215, 0, 0.4);
+}
+
+/* Solo badge & card states */
+.solo-badge {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(255, 215, 0, 0.2);
+  color: #ffd700;
+  border: 1px solid rgba(255, 215, 0, 0.5);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.audio-output-card.has-solo-active {
+  border-color: rgba(255, 215, 0, 0.6) !important;
+  box-shadow: 0 0 12px rgba(255, 215, 0, 0.15) !important;
+}
+.audio-output-card.solo-muted {
+  opacity: 0.65;
+  filter: grayscale(20%);
+}
+
+.volume-badge-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.output-volume-input {
+  width: 58px;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  padding: 2px 4px;
+}
+.output-volume-input:focus {
+  border-color: #2979ff;
+  outline: none;
+}
+
 /* Acoustic Latency Calibration Modal */
 .calibration-modal-overlay {
   position: fixed;

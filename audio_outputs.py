@@ -50,6 +50,23 @@ def _ensure_com_initialized():
                     pass
 
 
+def is_blacklisted_playback_device(name, ident="", active_loopback=""):
+    """
+    Prevents feedback loops by blacklisting:
+    - VB-CABLE endpoints ("cable", "vb-audio")
+    - FxSound endpoints ("fxsound")
+    - Active loopback capture source device name
+    """
+    combined = f"{name or ''} {ident or ''}".lower()
+    if any(k in combined for k in ("cable", "vb-audio", "fxsound")):
+        return True
+    if active_loopback:
+        ac_low = active_loopback.strip().lower()
+        if ac_low and (ac_low in combined or (name and name.lower() in ac_low)):
+            return True
+    return False
+
+
 class AudioDeviceStream:
     """
     Manages an independent WASAPI output stream with its own buffer, gain,
@@ -169,6 +186,15 @@ class AudioDeviceStream:
         else:
             if self.fsm_state in ("playing", "gated"):
                 self.fsm_state = "closed"
+
+    @property
+    def state(self):
+        """Returns the current FSM state ('closed', 'opening', 'playing', 'gated', 'error', 'resetting')."""
+        return self.fsm_state
+
+    @state.setter
+    def state(self, val):
+        self.fsm_state = str(val)
 
     def set_gated(self, gated: bool):
         """
@@ -474,6 +500,15 @@ class AudioDeviceStream:
                 total_active = self.total_buffered_frames + self.in_queue_frames
                 self.buffer_latency_ms = (total_active / self.target_samplerate) * 1000.0
 
+            # Gating & OFF Device Silence Enforcement:
+            # When a device is OFF (selected: False or state == "gated"): MUST output digital silence
+            is_off = (not bool(self.cfg.get("selected", False))) or (self.fsm_state == "gated") or (getattr(self, "state", None) == "gated")
+            if is_off:
+                outdata.fill(0.0)
+                self.peak_level = 0.0
+                self.rms_level = 0.0
+                return
+
             if filled > 0:
                 assembled = np.vstack(temp_chunks)
                 if assembled.shape[1] < self.channels:
@@ -511,24 +546,7 @@ class AudioDeviceStream:
                     f_pos = self.fade_pos
                     f_len = self.fade_len
 
-                # Zero-Teardown Persistent Audio Gating:
-                if current_state == "gated" and fade_m == "none":
-                    outdata[:filled].fill(0.0)
-                elif fade_m == "fading_out":
-                    p_end = f_pos + filled
-                    p_arr = np.arange(f_pos, p_end, dtype=np.float32)
-                    p_clamped = np.clip(p_arr, 0, f_len)
-                    gate_gains = 0.5 * (1.0 + np.cos(np.pi * p_clamped / float(f_len)))
-                    gate_gains[p_arr >= f_len] = 0.0
-                    with self.lock:
-                        if p_end >= f_len:
-                            self.fsm_state = "gated"
-                            self.fade_mode = "none"
-                            self.fade_pos = f_len
-                        else:
-                            self.fade_pos = p_end
-                    outdata[:filled] = assembled * (gain_curve[:, np.newaxis] * gate_gains[:, np.newaxis])
-                elif fade_m == "fading_in":
+                if fade_m == "fading_in":
                     p_end = f_pos + filled
                     p_arr = np.arange(f_pos, p_end, dtype=np.float32)
                     p_clamped = np.clip(p_arr, 0, f_len)
@@ -557,6 +575,7 @@ class AudioDeviceStream:
                     self.underrun_count += 1
 
             # Live Peak / RMS Level Telemetry:
+            # Computed strictly after volume and gating are applied so level meters reflect real acoustic signal
             if filled > 0:
                 processed_chunk = outdata[:filled]
                 peak = float(np.max(np.abs(processed_chunk)))
@@ -713,6 +732,7 @@ class MultiOutputEngine:
         self.is_live_routing = False
         self.master_volume = 1.0
         self.master_muted = False
+        self.active_loopback_device = None
         self.profile = "balanced"
         self.errors = {}
         self.config_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_output_config.json")
@@ -736,10 +756,19 @@ class MultiOutputEngine:
                 data = json.load(f)
             if not isinstance(data, dict):
                 return
-            if "master_volume" in data:
-                self.master_volume = max(0.0, min(1.0, float(data["master_volume"])))
             if "master_muted" in data:
                 self.master_muted = bool(data["master_muted"])
+            if "master_volume" in data:
+                try:
+                    vol = float(data["master_volume"])
+                    if vol <= 0.0 and not self.master_muted:
+                        self.master_volume = 1.0
+                    else:
+                        self.master_volume = max(0.0, min(1.0, vol))
+                except (ValueError, TypeError):
+                    self.master_volume = 1.0
+            else:
+                self.master_volume = 1.0
             if "profile" in data:
                 self.profile = str(data["profile"])
             devs = data.get("devices", {})
@@ -883,7 +912,7 @@ class MultiOutputEngine:
             raw = sd.query_devices()
             apis = sd.query_hostapis()
             default_idx = sd.default.device[1]
-            default_name = str(raw[int(default_idx)]["name"]) if default_idx is not None and int(default_idx) >= 0 else ""
+            default_name = str(raw[int(default_idx)]["name"]) if default_idx is not None and 0 <= int(default_idx) < len(raw) else ""
 
             # Fetch fresh Bluetooth state
             try:
@@ -892,12 +921,23 @@ class MultiOutputEngine:
             except Exception:
                 paired_bt = []
 
-            # Query loopback source info
-            try:
-                lb_info = bluetooth_mgr.get_loopback_source_info()
-                loopback_name = (lb_info.get("device_name") or "").lower()
-            except Exception:
-                loopback_name = ""
+            # Query active loopback / capture source info
+            active_loopback = (getattr(self, "active_loopback_device", "") or "").strip()
+            if not active_loopback:
+                try:
+                    if "server" in sys.modules:
+                        srv = sys.modules["server"]
+                        with getattr(srv, "streaming_lock", threading.Lock()):
+                            active_loopback = (getattr(srv, "streaming_state", {}).get("device_name") or "").strip()
+                except Exception:
+                    pass
+            if not active_loopback:
+                try:
+                    lb_info = bluetooth_mgr.get_loopback_source_info()
+                    active_loopback = (lb_info.get("device_name") or "").strip()
+                except Exception:
+                    active_loopback = ""
+            loopback_name = active_loopback.lower()
 
             # Thread-safe snapshot of settings, streams, and errors to prevent iteration size mutation
             with self.lock:
@@ -914,11 +954,16 @@ class MultiOutputEngine:
                 if os.name == "nt" and "wasapi" not in host.lower():
                     continue
 
+                ident = f"{d['hostapi']}:{i}:{name}"
+
+                # Feedback prevention & capture endpoint filtering:
+                # NEVER list active loopback capture source, CABLE endpoints, or FxSound endpoints
+                if is_blacklisted_playback_device(name, ident, active_loopback):
+                    continue
+
                 # Strictly filter out Hands-Free (*Hands-Free*, *Headset*) and telephony/capture nodes
                 if not is_clean_playback_endpoint(name):
                     continue
-
-                ident = f"{d['hostapi']}:{i}:{name}"
                 cfg = settings_copy.get(ident)
                 if not cfg:
                     for k, v in settings_copy.items():
@@ -1130,6 +1175,26 @@ class MultiOutputEngine:
         idx, d, host = self._resolve_device_info(ident)
         if idx is None or d is None:
             err_msg = f"Device endpoint not found for ident '{ident}'"
+            with self.lock:
+                self.errors[ident] = err_msg
+            return False
+
+        # Guard against opening blacklisted endpoints (feedback prevention)
+        active_lb = (getattr(self, "active_loopback_device", "") or "").strip()
+        if not active_lb:
+            try:
+                if "server" in sys.modules:
+                    active_lb = (getattr(sys.modules["server"], "streaming_state", {}).get("device_name") or "").strip()
+            except Exception:
+                pass
+        if not active_lb:
+            try:
+                active_lb = (bluetooth_mgr.get_loopback_source_info().get("device_name") or "").strip()
+            except Exception:
+                active_lb = ""
+
+        if is_blacklisted_playback_device(d["name"], ident, active_lb):
+            err_msg = f"Cannot open blacklisted endpoint '{d['name']}' (preventing feedback loop)"
             with self.lock:
                 self.errors[ident] = err_msg
             return False

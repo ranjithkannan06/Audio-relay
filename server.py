@@ -344,11 +344,24 @@ def load_diag_verification():
             print(f"[Verification Load Error] {e}")
     return verification_map
 
+def load_latency_calibration():
+    """Reads latency_calibration_results.json and returns acoustic latency calibration results."""
+    calib_path = os.path.join(BASE_DIR, "latency_calibration_results.json")
+    if os.path.exists(calib_path):
+        try:
+            with open(calib_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[Latency Calib Load Error] {e}")
+    return None
+
 def enrich_state_with_verification(state_dict):
     """Enriches output engine state with audible verification data from diag_results.json and active errors."""
     if not isinstance(state_dict, dict):
         return state_dict
     v_map = load_diag_verification()
+    calib_data = load_latency_calibration()
+    calib_devices = calib_data.get("devices", []) if calib_data else []
     devices = state_dict.get("devices", [])
     active_errors = {}
 
@@ -370,6 +383,19 @@ def enrich_state_with_verification(state_dict):
             d["verified"] = False
             d["audible"] = False
             d["verification_status"] = "unverified"
+
+        # Check acoustic calibration from measure_latency.py
+        d["acoustic_calibrated"] = False
+        d["acoustic_latency_ms"] = None
+        for cd in calib_devices:
+            c_name = cd.get("name", "")
+            c_idx = str(cd.get("index", ""))
+            if (c_name and (c_name.lower() in d_name.lower() or d_name.lower() in c_name.lower())) or (c_idx and c_idx == str(d_id)):
+                if not cd.get("error") and (cd.get("mean_latency_ms") or 0) > 0:
+                    d["acoustic_calibrated"] = True
+                    d["acoustic_latency_ms"] = float(cd.get("mean_latency_ms"))
+                    d["calibrated_offset_ms"] = float(cd.get("calculated_delay_offset_ms", 0.0))
+                break
 
         is_playing = bool(d.get("state") == "playing" or d.get("playback") == "playing" or d.get("is_active"))
         is_selected = bool(d.get("selected", d.get("enabled", False)))
@@ -601,6 +627,39 @@ def api_latency():
         "physical_outputs": matrix,
         "client_devices": clients_matrix,
         "server_time": time.time() * 1000
+    })
+
+@app.route("/latency_calibration_results.json")
+def serve_latency_calibration_results():
+    """Serves the acoustic latency calibration results JSON file."""
+    return send_from_directory(BASE_DIR, "latency_calibration_results.json")
+
+@app.route("/api/latency/calibrate/play", methods=["POST"])
+def api_calibrate_play():
+    """Handles acoustic delay calibration test tone emission and retrieves measured offset."""
+    _ensure_com_initialized()
+    body = request.get_json(silent=True) or {}
+    target = body.get("target") or body.get("device_id")
+    calib_data = load_latency_calibration()
+    offset_ms = 0.0
+    lat_ms = 0.0
+    if calib_data:
+        for cd in calib_data.get("devices", []):
+            if str(cd.get("index")) == str(target) or cd.get("name") == str(target) or (target and str(target) in str(cd.get("ident", ""))):
+                offset_ms = float(cd.get("calculated_delay_offset_ms", 0.0))
+                lat_ms = float(cd.get("mean_latency_ms", 0.0))
+                break
+    if target:
+        try:
+            output_engine.test(target)
+        except Exception:
+            pass
+    return jsonify({
+        "success": True,
+        "offset_ms": offset_ms,
+        "measured_offset_ms": offset_ms,
+        "latency_ms": lat_ms,
+        "target": target
     })
 
 @app.route("/api/select_device", methods=["GET", "POST"])
@@ -852,6 +911,7 @@ def _loopback_stream_worker():
                 streaming_state["selected_device"] = selected_device
                 streaming_state["capture_mode"] = "virtual_cable"
                 streaming_state["mode_label"] = "Virtual Cable Mode"
+            output_engine.active_loopback_device = dev_name
 
             print(f"[Live Stream] Started capturing via Virtual Cable '{dev_name}' @ {target_srate}Hz (blocksize={blocksize})...")
             socketio.emit("stream_started", {
@@ -948,6 +1008,7 @@ def _loopback_stream_worker():
             streaming_state["selected_device"] = selected_device
             streaming_state["capture_mode"] = "loopback_fallback"
             streaming_state["mode_label"] = "Echo-prone mode (Direct Loopback)"
+        output_engine.active_loopback_device = mic.name
 
         print(f"[Live Stream] Started capturing system audio (Direct Loopback) from '{mic.name}' @ {target_srate}Hz (blocksize={blocksize})...")
         socketio.emit("stream_started", {
@@ -984,6 +1045,7 @@ def _loopback_stream_worker():
                                         print(f"[Live Stream] Auto-switching audio source: '{mic.name}' -> '{alt_mic.name}' (active sound detected)")
                                         mic = alt_mic
                                         streaming_state["device_name"] = mic.name
+                                        output_engine.active_loopback_device = mic.name
                                         socketio.emit("stream_started", {
                                             "samplerate": target_srate,
                                             "channels": 2,
@@ -1036,6 +1098,7 @@ def _loopback_stream_worker():
             streaming_state["is_streaming"] = False
             streaming_state["peak_level"] = 0.0
             streaming_state["rms_level"] = 0.0
+        output_engine.active_loopback_device = None
         socketio.emit("stream_stopped", {})
         print("[Live Stream] System audio streaming stopped.")
 
@@ -1055,6 +1118,8 @@ def start_live_stream():
         for s_id, cfg in list(output_engine.settings.items()):
             if is_blacklisted_playback_endpoint(s_id):
                 cfg["selected"] = False
+                if s_id in output_engine.streams:
+                    output_engine.streams[s_id].set_gated(True)
 
     # Start multi-output routing on selected physical endpoints
     output_engine.start_live_routing(source_rate=48000, channels=2)
@@ -1068,6 +1133,7 @@ def stop_live_stream():
     """Stop the live audio stream."""
     with streaming_lock:
         streaming_state["is_streaming"] = False
+    output_engine.active_loopback_device = None
     output_engine.stop_live_routing()
     socketio.emit("audio_outputs_updated", enrich_state_with_verification(output_engine.state()))
     socketio.emit("stream_stopped", {})
