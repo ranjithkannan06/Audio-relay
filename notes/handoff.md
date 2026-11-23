@@ -641,3 +641,100 @@ python measure_latency.py --check
   - `test_multi_audio_latency.py`: **6/6 PASS** (real-time resampling, dynamic toggle under live playback, per-device delay compensation; Exit code: 0).
 - **Rapid Toggle Under Continuous Live Audio Feed**:
   - 10 rapid sequential toggles in 1 second under active 440 Hz audio feeder: **100% SUCCESS**, zero stream dropouts, zero PortAudio errors, zero thread leaks.
+
+---
+
+# Handoff Notes: Agent B (dsp-controls)
+
+## Overview & Ownership
+- **Owner Files**: `audio_outputs.py`, `test_dsp_controls.py`
+- **Scope**: Callback DSP smoothing, ring buffer delay exactness, Peak/RMS telemetry, and safe latency configuration.
+
+## Key Changes Completed
+1. **Render Callback DSP Smoothing**:
+   - Implemented smooth linear gain ramp (64–128 samples / ~2–3 ms) between `current_gain` and `target_gain` in `AudioDeviceStream._callback()`.
+   - Eliminates zipper noise and clicks on volume slider movement.
+   - Master volume and mute apply directly to outgoing samples; muting ramps smoothly to 0.0 silence.
+2. **Live Ring Buffer Delay Adjustments**:
+   - Exact delay frame formula applied: $N_{delay} = \lfloor (D_{ms} / 1000) \times f_s \rfloor$.
+   - Tracks `applied_offset_frames`: offset increases inject exact silence frames; offset decreases drop/trim exact delta frames without flushing or drift.
+3. **Live Peak / RMS Level Telemetry**:
+   - In `_callback()`, computes output chunk `peak_level` ($\max(|x|)$) and `rms_level` ($\sqrt{\text{mean}(x^2)}$).
+   - Exposes `peak_level` (0.0 to 1.0) and `rms_level` in `get_metrics()`, `devices()`, and `state()` for ~10 Hz UI level meters.
+4. **Lowest Safe Latency Blocksize Configuration**:
+   - `get_device_blocksize_and_latency()` configures default buffer/blocksize per device category:
+     * Wired / AUX / Realtek: blocksize 128–256 frames (~2.7–5.3 ms), `latency="low"`
+     * Virtual (FxSound / CABLE): blocksize 256 frames (~5.3 ms), `latency="low"`
+     * Bluetooth (A2DP): blocksize 512–1024 frames (~11.6–23.2 ms), `latency="low"`
+
+## Verification
+- Unit test `test_dsp_controls.py` executed: **ALL 4 TEST SUITES PASSED**.
+  * Gain 0.5 verified exact half amplitude; smooth ramp monotonic; mute verified 0.0 silence.
+  * Ring buffer delay verified exact 4800 frames at 100ms (48 kHz) with exact delta insertions/drops.
+  * Peak (0.8000) and RMS (0.5657) verified for 0.8 sine; exposed in `state()`.
+  * Safe blocksizes verified for Realtek (256), FxSound (256), JBL Bluetooth (512).
+
+
+# Handoff Notes: Agent A (virtual-routing)
+
+## Overview & Ownership
+- **Owner Files**: `server.py`, `setup_check.py`, `test_virtual_routing.py`
+- **Scope**: Virtual Cable Mode, low-latency WASAPI input stream, fallback loopback, feedback prevention blacklist, setup check diagnostic subsystem.
+
+## Key Changes Completed
+1. **Virtual Cable Mode & Low-Latency Capture (`server.py`)**:
+   - `find_vbcable_capture_device()` auto-detects VB-CABLE WASAPI input endpoints ("CABLE Output" / "CABLE-A" / "VB-Audio").
+   - When detected and selected/auto, captures via `sounddevice.InputStream` with low-latency blocksize of 480 frames (~10 ms at 48 kHz).
+   - If VB-CABLE is not active, cleanly falls back to WASAPI loopback capture, labeled `"Echo-prone mode (Direct Loopback)"` with low-latency blocksize (480 frames, ~10 ms).
+   - `streaming_state` exposes `capture_mode` ("virtual_cable" | "loopback_fallback") and `mode_label`.
+
+2. **Feedback Prevention Blacklist (`server.py`)**:
+   - `is_blacklisted_playback_endpoint()` strictly blacklists CABLE endpoints, FxSound endpoints, and the active capture source.
+   - Prevents feedback loops: `/api/audio_outputs/configure` and `/api/audio_outputs` reject selecting blacklisted endpoints with HTTP 400.
+   - Device snapshot marks blacklisted endpoints with `blacklisted: True, selectable: False, selected: False`.
+
+3. **Setup Check Subsystem (`setup_check.py` & API)**:
+   - Implemented `run_setup_check()` returning:
+     * `vbcable_installed`: bool (detects "CABLE Input" and "CABLE Output")
+     * `default_output_device`: name of Windows default playback device
+     * `is_default_cable`: bool (True if default output is "CABLE Input")
+     * `capture_mode`: "virtual_cable" or "loopback_fallback"
+     * `capture_running`: bool (is capture worker actively streaming)
+     * `direct_path_blocked`: bool (True if default output is virtual cable)
+     * `guidance`: step-by-step instructions if VB-CABLE is missing (download link: https://vb-audio.com/Cable/, set default to 'CABLE Input')
+   - Route `GET /api/setup_check` exposed on `server.py`.
+
+## Verification & Handoff Notes
+- `test_virtual_routing.py`: **4/4 PASS** in 0.105s (setup_check schema, API route 200, blacklist HTTP 400 enforcement, 10ms blocksize).
+- `test_control_backend.py`: **4/4 PASS** in 0.062s (no regressions).
+- For Frontend Agents: consume `GET /api/setup_check` to guide users on driver install & default device isolation.
+
+
+---
+
+# Handoff Notes: Agent C (ui-and-demo)
+
+## Overview & Ownership
+- **Owner Files**: `web/script.js`, `web/style.css`, `web/index.html`, `README.md`, `DEMO.md`
+- **Scope**: Per-device card controls & real-time level meters, Audio Isolation & Setup Check panel, Acoustic Latency & Alignment Matrix sync panel, comprehensive documentation, and 2-minute demo script.
+
+## Completed Tasks
+1. **Per-Device Controls & Real-Time Level Meters (`web/script.js`, `web/style.css`)**:
+   - Volume slider (0-100%) with live numeric readout; debounced to **50 ms** via `POST /api/audio_outputs/configure`.
+   - Mute button toggle with active mute styling (`.is-muted`) posting `{ muted }`.
+   - Delay slider (0-500 ms) with synchronized numeric input (`+XX ms`); debounced to **50 ms**.
+   - Horizontal real-time level meter bar (`.output-level-meter-bar`) animating `peak_level` (0-100%) across active devices.
+   - 6-state FSM badges: `Playing`, `Gated (Muted)`, `Resetting`, `Error`, `Idle`.
+2. **Audio Isolation & Setup Check Panel (`web/index.html`, `web/script.js`, `web/style.css`)**:
+   - Prominent `#setup-check-panel` polling `GET /api/setup_check` (with graceful fallback).
+   - Real indicators: Default Audio Device, Virtual Cable Mode (`Active` / `Missing`), Original Sound Path Blocked (`YES (Safe)` / `NO (Direct Sound Active - Echo Prone)`).
+   - Step-by-step setup guidance box with VB-CABLE driver download link ([https://vb-audio.com/Cable/](https://vb-audio.com/Cable/)).
+3. **Acoustic Sync & Calibration Panel (`web/index.html`, `web/script.js`, `web/style.css`)**:
+   - Live matrix table comparing applied software delays with physical flight latencies from `latency_calibration_results.json`.
+   - "🎯 Run Acoustic Calibration" modal with one-click copy of `python measure_latency.py --calibrate --apply`.
+4. **Documentation & Demo Script**:
+   - `README.md`: Architecture diagram in ASCII, VB-CABLE setup steps, and honest limitations (Bluetooth radio latency, alignment to slowest device, video sync).
+   - `DEMO.md`: 2-minute audience demo script with exact timing cues [0:00 - 2:00].
+5. **Validation**:
+   - `node -c web/script.js`: Clean exit code 0.
+   - Comprehensive multi-file verification test: 14/14 checks PASSED.

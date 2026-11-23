@@ -104,6 +104,20 @@ class AudioDeviceStream:
 
         # Delay compensation state (0 to 500 ms)
         self.offset_ms = 0.0
+        self.applied_offset_frames = 0
+
+        # DSP Gain & Smoothing state (zipper-free ramp)
+        master_vol, master_muted = self.master_gain_fn() if callable(self.master_gain_fn) else (1.0, False)
+        vol = max(0.0, min(1.0, float(self.cfg.get("volume", 0.8))))
+        muted = bool(self.cfg.get("muted", False)) or master_muted
+        self.current_gain = 0.0 if muted else float(master_vol * vol)
+
+        # Telemetry: Live Peak / RMS level
+        self.peak_level = 0.0
+        self.rms_level = 0.0
+
+        # Lowest Safe Latency configuration
+        self.blocksize, self.stream_latency = self.get_device_blocksize_and_latency()
 
         # Micro-Resampling Drift Compensation
         self.alpha_drift = 0.005
@@ -114,10 +128,32 @@ class AudioDeviceStream:
 
         self._update_offset(self.cfg.get("offset_ms", 0.0))
 
+    def get_device_blocksize_and_latency(self):
+        """
+        Calculates lowest safe blocksize and latency setting based on endpoint type:
+        - Wired / AUX / Realtek: blocksize 128-256 frames (~2.7-5.3 ms), latency='low'
+        - Virtual (FxSound / CABLE): blocksize 256 frames (~5.3 ms), latency='low'
+        - Bluetooth (A2DP): blocksize 512-1024 frames (~11.6-23.2 ms), latency='low'
+        """
+        name_lower = (self.name or "").lower()
+        prof = self.cfg.get("profile", "balanced")
+
+        if any(k in name_lower for k in ("fxsound", "cable", "virtual", "vb-audio")):
+            blocksize = 256
+            latency = "low"
+        elif any(k in name_lower for k in ("bluetooth", "airpods", "buds", "wireless", " bt", "bt)", "zeb", "duke", "tune", "jbl", "boat", "airdopes", "noise", "soundcore")):
+            blocksize = 1024 if prof == "stable" else 512
+            latency = "low" if prof != "stable" else "high"
+        else:
+            blocksize = 128 if prof == "low-latency" else 256
+            latency = "low"
+
+        return blocksize, latency
+
     @property
     def delay_frames_remaining(self):
         """Returns the number of delay offset frames corresponding to offset_ms."""
-        return int(round((self.offset_ms / 1000.0) * self.target_samplerate))
+        return int((self.offset_ms / 1000.0) * self.target_samplerate)
 
     @property
     def is_active(self):
@@ -166,8 +202,6 @@ class AudioDeviceStream:
     def _update_offset(self, offset_ms):
         """Updates delay compensation offset (clamped to 0-500 ms) incrementally via buffer delta."""
         new_offset = max(0.0, min(500.0, float(offset_ms)))
-        old_offset = self.offset_ms
-        delta_ms = new_offset - old_offset
         self.offset_ms = new_offset
 
         prof = self.cfg.get("profile", "balanced")
@@ -175,18 +209,19 @@ class AudioDeviceStream:
         offset_secs = self.offset_ms / 1000.0
         self.max_buffered_frames = int(self.target_samplerate * (base_secs + offset_secs + 0.150))
 
-        # Dynamically adjust live buffer by delta_ms without flushing or recalculating absolute frames
-        if self.is_active:
+        target_frames = int((new_offset / 1000.0) * self.target_samplerate)
+        delta_frames = target_frames - self.applied_offset_frames
+        self.applied_offset_frames = target_frames
+
+        # Dynamically adjust live ring buffer by exact delta frames without flushing
+        if self.is_active or self._is_active or self.total_buffered_frames > 0:
             with self.lock:
-                if delta_ms > 0:
-                    frames_to_add = int(round((delta_ms / 1000.0) * self.target_samplerate))
-                    if frames_to_add > 0:
-                        silence = np.zeros((frames_to_add, self.channels), dtype=np.float32)
-                        self.buffer.appendleft(silence)
-                        self.total_buffered_frames += frames_to_add
-                elif delta_ms < 0:
-                    frames_to_trim = int(round((-delta_ms / 1000.0) * self.target_samplerate))
-                    excess = frames_to_trim
+                if delta_frames > 0:
+                    silence = np.zeros((delta_frames, self.channels), dtype=np.float32)
+                    self.buffer.appendleft(silence)
+                    self.total_buffered_frames += delta_frames
+                elif delta_frames < 0:
+                    excess = -delta_frames
                     while self.buffer and excess > 0:
                         first_chunk = self.buffer[0]
                         chunk_len = len(first_chunk)
@@ -300,13 +335,14 @@ class AudioDeviceStream:
             with self.lock:
                 self.in_queue_frames = 0
                 self.buffer.clear()
-                seed_frames = int(round((self.offset_ms / 1000.0) * self.target_samplerate))
+                seed_frames = int((self.offset_ms / 1000.0) * self.target_samplerate)
                 if seed_frames > 0:
                     silence = np.zeros((seed_frames, self.channels), dtype=np.float32)
                     self.buffer.append(silence)
                     self.total_buffered_frames = seed_frames
                 else:
                     self.total_buffered_frames = 0
+                self.applied_offset_frames = seed_frames
 
                 self.ewma_fill = float(self.total_buffered_frames)
                 self.phase_acc = 0.0
@@ -320,147 +356,9 @@ class AudioDeviceStream:
             )
             self.worker_thread.start()
 
-            def callback(outdata, frames, timing, status):
-                try:
-                    now = time.perf_counter()
-                    if status:
-                        if "underflow" in str(status).lower() or "underrun" in str(status).lower() or getattr(status, "output_underflow", False):
-                            self.underrun_count += 1
-
-                    # Hardware DAC Spin-Up Alignment:
-                    # If hardware DAC took time to wake (e.g. Realtek D3 to D0), trim stale backlog
-                    # Target lead buffer strictly includes self.offset_ms so calibrated offsets are preserved!
-                    if not self.has_aligned_startup and self.total_buffered_frames > 0:
-                        self.has_aligned_startup = True
-                        base_lead_frames = int(0.040 * self.target_samplerate)  # 40ms healthy lead buffer
-                        offset_lead_frames = int(round((self.offset_ms / 1000.0) * self.target_samplerate))
-                        target_start_frames = base_lead_frames + offset_lead_frames
-                        with self.lock:
-                            while not self.in_queue.empty():
-                                try:
-                                    self.in_queue.get_nowait()
-                                except queue.Empty:
-                                    break
-                            self.in_queue_frames = 0
-
-                            if self.total_buffered_frames > target_start_frames:
-                                excess = self.total_buffered_frames - target_start_frames
-                                while self.buffer and excess > 0:
-                                    first_chunk = self.buffer[0]
-                                    chunk_len = len(first_chunk)
-                                    if chunk_len <= excess:
-                                        self.total_buffered_frames -= chunk_len
-                                        excess -= chunk_len
-                                        self.buffer.popleft()
-                                    else:
-                                        self.buffer[0] = first_chunk[excess:]
-                                        self.total_buffered_frames -= excess
-                                        excess = 0
-                                self.buffer_latency_ms = (self.total_buffered_frames / self.target_samplerate) * 1000.0
-
-                    # Jitter calculation (interval variation between callbacks)
-                    if self.last_callback_time > 0:
-                        delta = (now - self.last_callback_time) * 1000.0
-                        expected_delta = (frames / self.target_samplerate) * 1000.0
-                        jitter_diff = abs(delta - expected_delta)
-                        self.jitter_ms = self.jitter_ms + (jitter_diff - self.jitter_ms) / 16.0
-                    self.last_callback_time = now
-
-                    needed = frames
-                    filled = 0
-                    temp_chunks = []
-
-                    with self.lock:
-                        while self.buffer and filled < needed:
-                            chunk = self.buffer[0]
-                            chunk_len = len(chunk)
-                            take = min(chunk_len, needed - filled)
-                            temp_chunks.append(chunk[:take])
-                            filled += take
-                            if take == chunk_len:
-                                self.buffer.popleft()
-                            else:
-                                self.buffer[0] = chunk[take:]
-                            self.total_buffered_frames -= take
-
-                        total_active = self.total_buffered_frames + self.in_queue_frames
-                        self.buffer_latency_ms = (total_active / self.target_samplerate) * 1000.0
-
-                    if filled > 0:
-                        assembled = np.vstack(temp_chunks)
-                        master_vol, master_muted = self.master_gain_fn()
-                        vol = float(self.cfg.get("volume", 0.8))
-                        muted = bool(self.cfg.get("muted", False)) or master_muted
-                        base_gain = 0.0 if muted else (master_vol * vol)
-
-                        if assembled.shape[1] < self.channels:
-                            assembled = np.repeat(assembled, self.channels, axis=1)
-                        assembled = assembled[:, :self.channels]
-
-                        with self.lock:
-                            current_state = self.fsm_state
-                            fade_m = self.fade_mode
-                            f_pos = self.fade_pos
-                            f_len = self.fade_len
-
-                        # Zero-Teardown Persistent Audio Gating:
-                        if current_state == "gated" and fade_m == "none":
-                            outdata[:filled].fill(0.0)
-                        elif fade_m == "fading_out":
-                            p_end = f_pos + filled
-                            p_arr = np.arange(f_pos, p_end, dtype=np.float32)
-                            p_clamped = np.clip(p_arr, 0, f_len)
-                            gains = 0.5 * (1.0 + np.cos(np.pi * p_clamped / float(f_len)))
-                            gains[p_arr >= f_len] = 0.0
-                            with self.lock:
-                                if p_end >= f_len:
-                                    self.fsm_state = "gated"
-                                    self.fade_mode = "none"
-                                    self.fade_pos = f_len
-                                else:
-                                    self.fade_pos = p_end
-                            outdata[:filled] = assembled * (base_gain * gains[:, np.newaxis])
-                        elif fade_m == "fading_in":
-                            p_end = f_pos + filled
-                            p_arr = np.arange(f_pos, p_end, dtype=np.float32)
-                            p_clamped = np.clip(p_arr, 0, f_len)
-                            gains = 0.5 * (1.0 - np.cos(np.pi * p_clamped / float(f_len)))
-                            gains[p_arr >= f_len] = 1.0
-                            with self.lock:
-                                if p_end >= f_len:
-                                    self.fsm_state = "playing"
-                                    self.fade_mode = "none"
-                                    self.fade_pos = f_len
-                                else:
-                                    self.fade_pos = p_end
-                            outdata[:filled] = assembled * (base_gain * gains[:, np.newaxis])
-                        else:
-                            # Standard active playback
-                            outdata[:filled] = assembled * base_gain
-
-                    if filled < needed:
-                        outdata[filled:].fill(0.0)
-                        if self.fade_mode != "none":
-                            with self.lock:
-                                self.fade_pos = min(self.fade_len, self.fade_pos + (needed - filled))
-                                if self.fade_pos >= self.fade_len:
-                                    self.fade_mode = "none"
-                        if self.has_started_audio and self.fsm_state == "playing":
-                            self.underrun_count += 1
-
-                    instant_total = self.capture_latency_ms + self.proc_latency_ms + self.buffer_latency_ms + self.driver_latency_ms
-                    if self.total_latency_ms == 0.0 or not self.rolling_latency:
-                        self.total_latency_ms = instant_total
-                    else:
-                        self.total_latency_ms = self.total_latency_ms + (instant_total - self.total_latency_ms) * 0.25
-                    self.rolling_latency.append(instant_total)
-                except Exception as e:
-                    self.last_error = f"Callback error: {e}"
-                    self.fsm_state = "error"
-                    outdata.fill(0)
-
-            prof = self.cfg.get("profile", "balanced")
-            stream_latency = "high" if prof == "stable" else None
+            blocksize, stream_latency = self.get_device_blocksize_and_latency()
+            self.blocksize = blocksize
+            self.stream_latency = stream_latency
 
             wasapi_settings = None
             if os.name == "nt":
@@ -474,7 +372,8 @@ class AudioDeviceStream:
                 samplerate=self.target_samplerate,
                 channels=self.channels,
                 dtype="float32",
-                callback=callback,
+                blocksize=blocksize,
+                callback=self._callback,
                 latency=stream_latency,
                 extra_settings=wasapi_settings
             )
@@ -503,6 +402,183 @@ class AudioDeviceStream:
             self._is_active = False
             self.stop_worker.set()
             return False
+
+    def _callback(self, outdata, frames, timing=None, status=None):
+        """
+        High-priority real-time audio render callback.
+        Applies smooth DSP gain ramp (zipper-noise free), zero-teardown gating,
+        and computes live Peak/RMS level telemetry.
+        """
+        try:
+            now = time.perf_counter()
+            if status:
+                if "underflow" in str(status).lower() or "underrun" in str(status).lower() or getattr(status, "output_underflow", False):
+                    self.underrun_count += 1
+
+            # Hardware DAC Spin-Up Alignment:
+            # If hardware DAC took time to wake (e.g. Realtek D3 to D0), trim stale backlog
+            # Target lead buffer strictly includes self.offset_ms so calibrated offsets are preserved!
+            if not self.has_aligned_startup and self.total_buffered_frames > 0:
+                self.has_aligned_startup = True
+                base_lead_frames = int(0.040 * self.target_samplerate)  # 40ms healthy lead buffer
+                offset_lead_frames = int((self.offset_ms / 1000.0) * self.target_samplerate)
+                target_start_frames = base_lead_frames + offset_lead_frames
+                with self.lock:
+                    while not self.in_queue.empty():
+                        try:
+                            self.in_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                    self.in_queue_frames = 0
+
+                    if self.total_buffered_frames > target_start_frames:
+                        excess = self.total_buffered_frames - target_start_frames
+                        while self.buffer and excess > 0:
+                            first_chunk = self.buffer[0]
+                            chunk_len = len(first_chunk)
+                            if chunk_len <= excess:
+                                self.total_buffered_frames -= chunk_len
+                                excess -= chunk_len
+                                self.buffer.popleft()
+                            else:
+                                self.buffer[0] = first_chunk[excess:]
+                                self.total_buffered_frames -= excess
+                                excess = 0
+                        self.buffer_latency_ms = (self.total_buffered_frames / self.target_samplerate) * 1000.0
+
+            # Jitter calculation (interval variation between callbacks)
+            if self.last_callback_time > 0:
+                delta = (now - self.last_callback_time) * 1000.0
+                expected_delta = (frames / self.target_samplerate) * 1000.0
+                jitter_diff = abs(delta - expected_delta)
+                self.jitter_ms = self.jitter_ms + (jitter_diff - self.jitter_ms) / 16.0
+            self.last_callback_time = now
+
+            needed = frames
+            filled = 0
+            temp_chunks = []
+
+            with self.lock:
+                while self.buffer and filled < needed:
+                    chunk = self.buffer[0]
+                    chunk_len = len(chunk)
+                    take = min(chunk_len, needed - filled)
+                    temp_chunks.append(chunk[:take])
+                    filled += take
+                    if take == chunk_len:
+                        self.buffer.popleft()
+                    else:
+                        self.buffer[0] = chunk[take:]
+                    self.total_buffered_frames -= take
+
+                total_active = self.total_buffered_frames + self.in_queue_frames
+                self.buffer_latency_ms = (total_active / self.target_samplerate) * 1000.0
+
+            if filled > 0:
+                assembled = np.vstack(temp_chunks)
+                if assembled.shape[1] < self.channels:
+                    assembled = np.repeat(assembled, self.channels, axis=1)
+                assembled = assembled[:, :self.channels]
+
+                master_vol, master_muted = self.master_gain_fn() if callable(self.master_gain_fn) else (1.0, False)
+                master_vol = max(0.0, min(1.0, float(master_vol)))
+                vol = max(0.0, min(1.0, float(self.cfg.get("volume", 0.8))))
+                muted = bool(self.cfg.get("muted", False)) or bool(master_muted)
+                target_gain = 0.0 if muted else float(master_vol * vol)
+
+                if self.current_gain is None:
+                    self.current_gain = target_gain
+
+                # Smooth gain ramp (64-128 samples / ~2-3 ms) to eliminate zipper noise and clicks
+                ramp_len = min(128, max(64, int(round(0.0025 * self.target_samplerate))))
+                if abs(target_gain - self.current_gain) < 1e-5:
+                    gain_curve = np.full(filled, target_gain, dtype=np.float32)
+                    self.current_gain = target_gain
+                elif filled >= ramp_len:
+                    ramp = np.linspace(self.current_gain, target_gain, ramp_len, endpoint=True, dtype=np.float32)
+                    gain_curve = np.empty(filled, dtype=np.float32)
+                    gain_curve[:ramp_len] = ramp
+                    gain_curve[ramp_len:] = target_gain
+                    self.current_gain = target_gain
+                else:
+                    next_gain = self.current_gain + (target_gain - self.current_gain) * (float(filled) / float(ramp_len))
+                    gain_curve = np.linspace(self.current_gain, next_gain, filled, endpoint=True, dtype=np.float32)
+                    self.current_gain = next_gain
+
+                with self.lock:
+                    current_state = self.fsm_state
+                    fade_m = self.fade_mode
+                    f_pos = self.fade_pos
+                    f_len = self.fade_len
+
+                # Zero-Teardown Persistent Audio Gating:
+                if current_state == "gated" and fade_m == "none":
+                    outdata[:filled].fill(0.0)
+                elif fade_m == "fading_out":
+                    p_end = f_pos + filled
+                    p_arr = np.arange(f_pos, p_end, dtype=np.float32)
+                    p_clamped = np.clip(p_arr, 0, f_len)
+                    gate_gains = 0.5 * (1.0 + np.cos(np.pi * p_clamped / float(f_len)))
+                    gate_gains[p_arr >= f_len] = 0.0
+                    with self.lock:
+                        if p_end >= f_len:
+                            self.fsm_state = "gated"
+                            self.fade_mode = "none"
+                            self.fade_pos = f_len
+                        else:
+                            self.fade_pos = p_end
+                    outdata[:filled] = assembled * (gain_curve[:, np.newaxis] * gate_gains[:, np.newaxis])
+                elif fade_m == "fading_in":
+                    p_end = f_pos + filled
+                    p_arr = np.arange(f_pos, p_end, dtype=np.float32)
+                    p_clamped = np.clip(p_arr, 0, f_len)
+                    gate_gains = 0.5 * (1.0 - np.cos(np.pi * p_clamped / float(f_len)))
+                    gate_gains[p_arr >= f_len] = 1.0
+                    with self.lock:
+                        if p_end >= f_len:
+                            self.fsm_state = "playing"
+                            self.fade_mode = "none"
+                            self.fade_pos = f_len
+                        else:
+                            self.fade_pos = p_end
+                    outdata[:filled] = assembled * (gain_curve[:, np.newaxis] * gate_gains[:, np.newaxis])
+                else:
+                    # Standard active playback with smooth gain
+                    outdata[:filled] = assembled * gain_curve[:, np.newaxis]
+
+            if filled < needed:
+                outdata[filled:].fill(0.0)
+                if self.fade_mode != "none":
+                    with self.lock:
+                        self.fade_pos = min(self.fade_len, self.fade_pos + (needed - filled))
+                        if self.fade_pos >= self.fade_len:
+                            self.fade_mode = "none"
+                if self.has_started_audio and self.fsm_state == "playing":
+                    self.underrun_count += 1
+
+            # Live Peak / RMS Level Telemetry:
+            if filled > 0:
+                processed_chunk = outdata[:filled]
+                peak = float(np.max(np.abs(processed_chunk)))
+                rms = float(np.sqrt(np.mean(np.square(processed_chunk))))
+                self.peak_level = round(float(np.clip(peak, 0.0, 1.0)), 4)
+                self.rms_level = round(float(np.clip(rms, 0.0, 1.0)), 4)
+            else:
+                self.peak_level = 0.0
+                self.rms_level = 0.0
+
+            instant_total = self.capture_latency_ms + self.proc_latency_ms + self.buffer_latency_ms + self.driver_latency_ms
+            if self.total_latency_ms == 0.0 or not self.rolling_latency:
+                self.total_latency_ms = instant_total
+            else:
+                self.total_latency_ms = self.total_latency_ms + (instant_total - self.total_latency_ms) * 0.25
+            self.rolling_latency.append(instant_total)
+        except Exception as e:
+            self.last_error = f"Callback error: {e}"
+            self.fsm_state = "error"
+            outdata.fill(0)
+            self.peak_level = 0.0
+            self.rms_level = 0.0
 
     def feed_audio(self, float32_data, source_rate, cap_lat_ms=0.0, proc_lat_ms=0.0):
         """Feeds float32 audio [-1.0, 1.0], non-blocking push to dedicated device queue."""
@@ -571,9 +647,12 @@ class AudioDeviceStream:
             self.buffer.clear()
             self.total_buffered_frames = 0
             self.in_queue_frames = 0
+            self.applied_offset_frames = 0
+            self.peak_level = 0.0
+            self.rms_level = 0.0
 
     def get_metrics(self):
-        """Returns latency, drift, and buffer statistics."""
+        """Returns latency, drift, buffer, and DSP telemetry statistics."""
         with self.lock:
             total_active = self.total_buffered_frames + self.in_queue_frames
             self.buffer_latency_ms = (total_active / self.target_samplerate) * 1000.0
@@ -615,6 +694,9 @@ class AudioDeviceStream:
             "drift_ppm": round(self.drift_ppm, 1),
             "buffer_fill_pct": round(self.buffer_fill_pct, 1),
             "applied_delay_ms": round(self.offset_ms, 1),
+            "blocksize": self.blocksize,
+            "peak_level": round(self.peak_level, 4),
+            "rms_level": round(self.rms_level, 4),
             "error": self.last_error,
             "measurement_type": "Voicemeeter-Style Persistent WASAPI Engine"
         }
@@ -713,6 +795,8 @@ class MultiOutputEngine:
     @staticmethod
     def _category(name, hostapi):
         s = (name + " " + hostapi).lower()
+        if any(x in s for x in ("fxsound", "cable", "virtual", "vb-audio")):
+            return "Virtual"
         if any(x in s for x in ("bluetooth", "airpods", "buds", "wireless", " bt", "bt)", "zeb", "duke", "tune", "jbl", "boat", "airdopes", "noise", "soundcore")):
             return "Bluetooth"
         if any(x in s for x in ("usb", "dac")):
@@ -871,10 +955,14 @@ class MultiOutputEngine:
                         underruns = latency_metrics.get("underruns", 0)
                         drift_ppm = latency_metrics.get("drift_ppm", 0.0)
                         buffer_fill_pct = latency_metrics.get("buffer_fill_pct", 100.0)
+                        peak_level = latency_metrics.get("peak_level", 0.0)
+                        rms_level = latency_metrics.get("rms_level", 0.0)
                     except Exception:
                         underruns = stream_obj.underrun_count
                         drift_ppm = getattr(stream_obj, "drift_ppm", 0.0)
                         buffer_fill_pct = getattr(stream_obj, "buffer_fill_pct", 100.0)
+                        peak_level = getattr(stream_obj, "peak_level", 0.0)
+                        rms_level = getattr(stream_obj, "rms_level", 0.0)
                     err_msg = stream_obj.last_error or errors_copy.get(ident)
                 else:
                     fsm_state = "closed"
@@ -882,6 +970,8 @@ class MultiOutputEngine:
                     underruns = 0
                     drift_ppm = 0.0
                     buffer_fill_pct = 0.0
+                    peak_level = 0.0
+                    rms_level = 0.0
                     err_msg = errors_copy.get(ident)
 
                 is_loopback = bool(loopback_name and (loopback_name in name.lower() or name.lower() in loopback_name))
@@ -920,6 +1010,8 @@ class MultiOutputEngine:
                     "default_sample_rate": d.get("default_samplerate"),
                     "is_default": name == default_name,
                     "latency": latency_metrics,
+                    "peak_level": round(peak_level, 4),
+                    "rms_level": round(rms_level, 4),
                     "is_loopback_source": is_loopback,
                     "is_aux_coupled": is_coupled,
                     "hardware_note": HARDWARE_AUX_NOTE if is_coupled else None
@@ -1309,6 +1401,10 @@ class MultiOutputEngine:
 
     def state(self):
         devices_list = self.devices()
+        active_peaks = [d.get("peak_level", 0.0) for d in devices_list if isinstance(d, dict)]
+        active_rms = [d.get("rms_level", 0.0) for d in devices_list if isinstance(d, dict)]
+        overall_peak = round(max(active_peaks, default=0.0), 4)
+        overall_rms = round(max(active_rms, default=0.0), 4)
         with self.lock:
             return {
                 "devices": devices_list,
@@ -1319,7 +1415,9 @@ class MultiOutputEngine:
                 "is_live_routing": self.is_live_routing,
                 "is_file_playing": self.is_file_playing,
                 "groups": dict(self.groups),
-                "errors": dict(self.errors)
+                "errors": dict(self.errors),
+                "peak_level": overall_peak,
+                "rms_level": overall_rms
             }
 
     get_state = state

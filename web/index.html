@@ -137,9 +137,98 @@
         <!-- Main View Navigation Tabs -->
         <nav class="audio-nav" aria-label="Main navigation">
           <a class="nav-tab active" href="#player-section" id="tab-nav-player">Live Broadcast</a>
+          <a class="nav-tab" href="#setup-check-panel" id="tab-nav-setup">🛡️ Setup Check</a>
           <a class="nav-tab" href="#latency-monitor" id="tab-nav-latency">⚡ Latency Monitor</a>
           <a class="nav-tab" href="#audio-devices" id="tab-nav-devices">🎧 Bluetooth &amp; Multi-Output</a>
         </nav>
+
+        <!-- ====================================================
+             AUDIO ISOLATION & SETUP CHECK SECTION
+        ==================================================== -->
+        <section class="setup-check-panel glass-card" id="setup-check-panel" aria-labelledby="setup-check-title">
+          <div class="setup-check-header">
+            <div>
+              <p class="eyebrow">SYSTEM SOUND LOOPBACK &amp; ISOLATION INTEGRITY</p>
+              <h2 id="setup-check-title" class="panel-main-title">Audio Isolation &amp; Setup Check</h2>
+              <p class="panel-sub-desc">
+                Validates Windows default audio routing to guarantee system sounds are captured without leaking directly into laptop speakers or creating echo loops.
+              </p>
+            </div>
+            <div class="setup-check-actions">
+              <button type="button" class="btn-subtle" id="btn-recheck-setup">
+                <span class="refresh-icon">🔄</span> Re-check Audio Isolation
+              </button>
+            </div>
+          </div>
+
+          <!-- Setup Check Indicators Grid -->
+          <div class="setup-indicators-grid">
+            <div class="setup-indicator-card" id="indicator-default-device">
+              <span class="indicator-icon">🔊</span>
+              <div class="indicator-info">
+                <span class="indicator-label">Default Audio Device</span>
+                <strong class="indicator-value" id="val-default-device">Checking…</strong>
+                <span class="indicator-sub" id="sub-default-device">Windows system default playback endpoint</span>
+              </div>
+            </div>
+
+            <div class="setup-indicator-card" id="indicator-virtual-cable">
+              <span class="indicator-icon">🔌</span>
+              <div class="indicator-info">
+                <span class="indicator-label">Virtual Cable Mode</span>
+                <div class="indicator-badge-group">
+                  <span class="setup-status-pill pill-neutral" id="val-virtual-cable">Checking…</span>
+                </div>
+                <span class="indicator-sub" id="sub-virtual-cable">VB-CABLE or virtual loopback bridge</span>
+              </div>
+            </div>
+
+            <div class="setup-indicator-card" id="indicator-path-blocked">
+              <span class="indicator-icon">🛡️</span>
+              <div class="indicator-info">
+                <span class="indicator-label">Original Sound Path Blocked</span>
+                <div class="indicator-badge-group">
+                  <span class="setup-status-pill pill-neutral" id="val-path-blocked">Checking…</span>
+                </div>
+                <span class="indicator-sub" id="sub-path-blocked">Prevents hardware speaker echo</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step-by-Step Instructions (Shows when VB-CABLE is missing or Direct Sound Active) -->
+          <div id="setup-instructions-card" class="setup-instructions-box hidden">
+            <div class="instructions-header">
+              <span class="warn-badge">⚠️ Setup Guidance</span>
+              <h4>VB-CABLE Virtual Audio Isolation Setup</h4>
+            </div>
+            <p class="instructions-intro">
+              Direct sound output is currently routed straight to physical speakers or headphones. To isolate audio and eliminate echo across multiple synchronized devices, follow these steps:
+            </p>
+            <ol class="setup-steps-list">
+              <li>
+                <strong>Download &amp; Install VB-CABLE Driver:</strong>
+                Download the free driver from <a href="https://vb-audio.com/Cable/" target="_blank" rel="noopener noreferrer" class="link-external">https://vb-audio.com/Cable/ ↗</a> and run the driver installer (as Administrator).
+              </li>
+              <li>
+                <strong>Set Windows Default Output:</strong>
+                Open Windows Sound Settings (<kbd>Win</kbd> + <kbd>G</kbd> or right-click speaker icon &rarr; <em>Sound settings</em>) and set <strong>Default Output Device</strong> to <strong>CABLE Input (VB-Audio Virtual Cable)</strong> so applications route audio into the isolated virtual bridge.
+              </li>
+              <li>
+                <strong>Select Loopback Source in SyncSpeaker:</strong>
+                In the Broadcast tab, set Capture Device to <strong>CABLE Output</strong> or Auto-Select.
+              </li>
+              <li>
+                <strong>Enable Destination Outputs:</strong>
+                Under the Multi-Output Manager below, select your desired Bluetooth headphones, USB DACs, and laptop speakers. All endpoints now receive synchronized, resampled audio with independent delay compensation!
+              </li>
+            </ol>
+            <div class="instructions-footer">
+              <a href="https://vb-audio.com/Cable/" target="_blank" rel="noopener noreferrer" class="btn-primary-small">
+                Download VB-CABLE Driver ↗
+              </a>
+            </div>
+          </div>
+        </section>
 
         <!-- ====================================================
              1. REAL-TIME AUDIO LATENCY MONITOR SECTION
@@ -190,6 +279,72 @@
           <div id="latency-devices-grid" class="latency-devices-grid" aria-live="polite">
             <!-- Dynamically populated with physical outputs and connected web clients -->
             <p class="panel-loading-text">Collecting live audio engine timing telemetry…</p>
+          </div>
+
+          <!-- Acoustic Latency & Sync Calibration Sub-panel (Sync Panel) -->
+          <div class="acoustic-sync-panel-wrap" id="acoustic-sync-panel">
+            <div class="acoustic-sync-header">
+              <div>
+                <span class="subpanel-eyebrow">PHYSICAL AIR-GAP MEASUREMENT &amp; COMPENSATION MATRIX</span>
+                <h3 class="acoustic-sync-title">Acoustic Latency &amp; Alignment Matrix</h3>
+                <p class="acoustic-sync-desc">
+                  Compares applied software delay offsets with physical acoustic flight latency measured by microphone chirp matched filtering from <code class="code-pill">latency_calibration_results.json</code>.
+                </p>
+              </div>
+              <div class="acoustic-sync-actions">
+                <button type="button" class="btn-primary" id="btn-run-acoustic-calib">
+                  🎯 Run Acoustic Calibration
+                </button>
+                <button type="button" class="btn-subtle" id="btn-refresh-calib-data">
+                  🔄 Refresh Calibration Data
+                </button>
+              </div>
+            </div>
+
+            <!-- Calibration Matrix Table -->
+            <div class="calib-matrix-table-wrap">
+              <table class="calib-matrix-table" id="calib-matrix-table">
+                <thead>
+                  <tr>
+                    <th>Device Name</th>
+                    <th>Type</th>
+                    <th>Applied Delay</th>
+                    <th>Last Measured Acoustic Latency</th>
+                    <th>Jitter / Spread</th>
+                    <th>Sync Alignment State</th>
+                  </tr>
+                </thead>
+                <tbody id="calib-matrix-tbody">
+                  <!-- Dynamically populated from latency_calibration_results.json and device state -->
+                  <tr>
+                    <td colspan="6" class="calib-matrix-empty">Loading acoustic calibration data…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Calibration Command Modal / Banner Dialog -->
+            <div id="acoustic-calib-dialog" class="acoustic-calib-dialog hidden">
+              <div class="dialog-content glass-card">
+                <div class="dialog-header">
+                  <h4>Run Multi-Device Acoustic Calibration</h4>
+                  <button type="button" class="dialog-close" id="btn-close-calib-dialog">&times;</button>
+                </div>
+                <p class="dialog-desc">
+                  SyncSpeaker measures physical speaker-to-microphone air-gap arrival times using sub-millisecond logarithmic chirp sweeps ($250\text{ Hz} \to 7500\text{ Hz}$ with Hilbert envelope matched filtering) to calculate precise delay offsets.
+                </p>
+                <div class="dialog-cmd-box">
+                  <span class="cmd-label">Execute in your terminal / PowerShell:</span>
+                  <div class="cmd-row">
+                    <code id="calib-cmd-text">python measure_latency.py --calibrate --apply</code>
+                    <button type="button" class="btn-copy-cmd" id="btn-copy-calib-cmd" title="Copy command to clipboard">📋 Copy</button>
+                  </div>
+                </div>
+                <div class="dialog-actions">
+                  <button type="button" class="btn-primary" id="btn-check-calib-results">✓ Done, Check Results</button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 

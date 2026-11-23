@@ -4,11 +4,13 @@ import socket
 import json
 import threading
 import numpy as np
+import sounddevice as sd
 from flask import Flask, send_from_directory, request, jsonify
 from flask_socketio import SocketIO, emit
 from player import play_audio, stop_audio
 from audio_outputs import engine as output_engine
 from bluetooth_manager import bluetooth_mgr
+from setup_check import run_setup_check, find_vbcable_endpoints
 
 try:
     import soundcard as sc
@@ -44,11 +46,67 @@ streaming_state = {
     "channels": 2,
     "device_name": None,
     "selected_device": "auto",
+    "capture_mode": "loopback_fallback",
+    "mode_label": "Echo-prone mode (Direct Loopback)",
     "peak_level": 0.0,
     "rms_level": 0.0,
 }
 streaming_lock = threading.Lock()
 stream_thread = None
+
+def find_vbcable_capture_device():
+    """Look for VB-CABLE recording endpoint ('CABLE Output' / 'CABLE-A' / 'VB-Audio')."""
+    try:
+        raw = sd.query_devices()
+        apis = sd.query_hostapis()
+        wasapi_candidates = []
+        other_candidates = []
+        for i, d in enumerate(raw):
+            if int(d.get("max_input_channels", 0)) < 1:
+                continue
+            name = str(d.get("name", ""))
+            name_lower = name.lower()
+            if any(k in name_lower for k in ["cable output", "cable-a", "vb-audio"]):
+                hostapi_idx = d.get("hostapi", 0)
+                host_name = apis[hostapi_idx]["name"] if hostapi_idx < len(apis) else ""
+                info = {
+                    "index": i,
+                    "name": name,
+                    "hostapi": host_name,
+                    "channels": min(2, int(d.get("max_input_channels", 2))),
+                    "samplerate": int(d.get("default_samplerate", 48000))
+                }
+                if "wasapi" in host_name.lower():
+                    wasapi_candidates.append(info)
+                else:
+                    other_candidates.append(info)
+        if wasapi_candidates:
+            return wasapi_candidates[0]
+        if other_candidates:
+            return other_candidates[0]
+    except Exception as e:
+        print(f"[VB-CABLE Scan Warning] {e}")
+    return None
+
+def is_blacklisted_playback_endpoint(name, ident=""):
+    """
+    Prevents feedback loops by blacklisting:
+    - VB-CABLE endpoints ("cable", "vb-audio")
+    - FxSound endpoints ("fxsound")
+    - Active capture source (e.g. streaming_state["device_name"])
+    """
+    combined = f"{name or ''} {ident or ''}".lower()
+    if "cable" in combined or "vb-audio" in combined:
+        return True
+    if "fxsound" in combined:
+        return True
+    with streaming_lock:
+        active_capture = streaming_state.get("device_name")
+    if active_capture:
+        ac_low = active_capture.lower()
+        if ac_low in combined or (name and name.lower() in ac_low):
+            return True
+    return False
 
 def _ensure_com_initialized():
     """Ensure Windows COM library is initialized for the calling thread."""
@@ -76,14 +134,17 @@ def get_available_loopback_devices():
         pass
 
     try:
-        mics = [m for m in sc.all_microphones(include_loopback=True) if m.isloopback]
+        mics = [m for m in sc.all_microphones(include_loopback=True)]
         for m in mics:
-            devices.append({
-                "name": m.name,
-                "id": str(m.id),
-                "channels": getattr(m, "channels", 2),
-                "is_default": (m.name == default_name)
-            })
+            is_cable = any(k in m.name.lower() for k in ["cable output", "cable-a", "vb-audio"])
+            if m.isloopback or is_cable:
+                devices.append({
+                    "name": m.name,
+                    "id": str(m.id),
+                    "channels": getattr(m, "channels", 2),
+                    "is_default": (m.name == default_name),
+                    "is_cable": is_cable
+                })
     except Exception as e:
         print(f"[Audio Devices Warning] Error enumerating devices: {e}")
     return devices
@@ -165,7 +226,7 @@ def get_mic_by_name(name_or_id):
         return None
     _ensure_com_initialized()
     try:
-        mics = [m for m in sc.all_microphones(include_loopback=True) if m.isloopback]
+        mics = [m for m in sc.all_microphones(include_loopback=True)]
         for m in mics:
             if m.name == name_or_id or str(m.id) == name_or_id:
                 return m
@@ -245,9 +306,17 @@ def api_audio_devices():
         "devices": get_cached_loopback_devices(),
         "selected_device": selected_device,
         "active_device": streaming_state.get("device_name"),
+        "capture_mode": streaming_state.get("capture_mode", "loopback_fallback"),
+        "mode_label": streaming_state.get("mode_label", "Echo-prone mode (Direct Loopback)"),
         "is_streaming": streaming_state.get("is_streaming", False),
         "peak_level": streaming_state.get("peak_level", 0.0)
     })
+
+@app.route("/api/setup_check", methods=["GET"])
+def api_setup_check():
+    """Returns VB-CABLE installation and routing diagnostics for echo-free streaming."""
+    _ensure_com_initialized()
+    return jsonify(run_setup_check())
 
 def load_diag_verification():
     """Reads diag_results.json and returns audible verification status per device name."""
@@ -305,6 +374,16 @@ def enrich_state_with_verification(state_dict):
         is_playing = bool(d.get("state") == "playing" or d.get("playback") == "playing" or d.get("is_active"))
         is_selected = bool(d.get("selected", d.get("enabled", False)))
 
+        # Feedback prevention: blacklist CABLE, FxSound, and active capture source
+        if is_blacklisted_playback_endpoint(d_name, d_id):
+            d["blacklisted"] = True
+            d["selectable"] = False
+            d["selected"] = False
+            d["enabled"] = False
+            is_selected = False
+            if d_id in output_engine.settings and output_engine.settings[d_id].get("selected"):
+                output_engine.settings[d_id]["selected"] = False
+
         # Clean up stale errors in output_engine for devices that are actively playing
         if is_playing and d_id in output_engine.errors:
             output_engine.errors.pop(d_id, None)
@@ -342,6 +421,15 @@ def api_output_devices():
     if request.method == "GET":
         return jsonify(enrich_state_with_verification(output_engine.state()))
     body = request.get_json(silent=True) or {}
+    ident = body.get("id") or body.get("name")
+    if ident and is_blacklisted_playback_endpoint(body.get("name", ""), ident):
+        if body.get("selected") or body.get("enabled"):
+            return jsonify({
+                "success": False,
+                "error": "Feedback prevention: CABLE, FxSound, and active capture source cannot be selected as playback outputs."
+            }), 400
+        body["selected"] = False
+        body["enabled"] = False
     st = output_engine.configure(body)
     enriched = enrich_state_with_verification(st)
     ident = body.get("id")
@@ -358,6 +446,15 @@ def api_output_devices():
 def api_audio_outputs_configure():
     _ensure_com_initialized()
     body = request.get_json(silent=True) or {}
+    ident = body.get("id") or body.get("name")
+    if ident and is_blacklisted_playback_endpoint(body.get("name", ""), ident):
+        if body.get("selected") or body.get("enabled"):
+            return jsonify({
+                "success": False,
+                "error": "Feedback prevention: CABLE, FxSound, and active capture source cannot be selected as playback outputs."
+            }), 400
+        body["selected"] = False
+        body["enabled"] = False
     st = output_engine.configure(body)
     enriched = enrich_state_with_verification(st)
     ident = body.get("id")
@@ -410,6 +507,8 @@ def api_test_output():
     ident = (request.get_json(silent=True) or {}).get("id")
     if not ident:
         return jsonify({"success": False, "error": "Missing endpoint id"}), 400
+    if is_blacklisted_playback_endpoint(ident):
+        return jsonify({"success": False, "error": "Endpoint is blacklisted to prevent feedback loops."}), 400
     ok = output_engine.test(ident)
     err = None if ok else output_engine.errors.get(ident, "Endpoint unavailable or failed to open")
     if not ok:
@@ -694,20 +793,12 @@ def handle_select_audio_device(data=None):
 # LIVE SYSTEM AUDIO STREAMING (AudioRelay / WASAPI Loopback)
 # -------------------------------------------------------------
 def _loopback_stream_worker():
-    """Captures whatever is playing on the laptop speakers in real-time and broadcasts it."""
+    """Captures audio in real-time and broadcasts it to WebSocket clients and local output devices."""
     global stream_thread
-    if not SOUNDCARD_AVAILABLE:
-        print("[Live Stream Error] soundcard library not available.")
-        return
+    _ensure_com_initialized()
 
     import warnings
     warnings.filterwarnings("ignore", category=UserWarning)
-
-    try:
-        import ctypes
-        ctypes.windll.ole32.CoInitialize(None)
-    except Exception:
-        pass
 
     import queue
     audio_queue = queue.Queue(maxsize=32)
@@ -727,7 +818,103 @@ def _loopback_stream_worker():
     broadcaster_thread = threading.Thread(target=broadcaster, daemon=True)
 
     try:
-        # Determine target loopback device
+        # Determine capture mode and device
+        vbcable_dev = None
+        use_virtual_cable = False
+
+        if selected_device and selected_device != "auto":
+            dev_lower = selected_device.lower()
+            if any(k in dev_lower for k in ["cable output", "cable-a", "vb-audio"]):
+                vbcable_dev = find_vbcable_capture_device()
+                if vbcable_dev:
+                    use_virtual_cable = True
+        else:
+            # Auto mode: prefer VB-CABLE if present
+            vbcable_dev = find_vbcable_capture_device()
+            if vbcable_dev:
+                use_virtual_cable = True
+
+        if use_virtual_cable and vbcable_dev:
+            # VIRTUAL CABLE MODE (sounddevice / WASAPI input stream)
+            dev_index = vbcable_dev["index"]
+            dev_name = vbcable_dev["name"]
+            target_srate = vbcable_dev.get("samplerate", 48000)
+            if target_srate not in [44100, 48000]:
+                target_srate = 48000
+            target_srate = int(target_srate)
+            blocksize = 480  # ~10ms at 48kHz
+
+            with streaming_lock:
+                streaming_state["is_streaming"] = True
+                streaming_state["device_name"] = dev_name
+                streaming_state["samplerate"] = target_srate
+                streaming_state["channels"] = 2
+                streaming_state["selected_device"] = selected_device
+                streaming_state["capture_mode"] = "virtual_cable"
+                streaming_state["mode_label"] = "Virtual Cable Mode"
+
+            print(f"[Live Stream] Started capturing via Virtual Cable '{dev_name}' @ {target_srate}Hz (blocksize={blocksize})...")
+            socketio.emit("stream_started", {
+                "samplerate": target_srate,
+                "channels": 2,
+                "device_name": dev_name,
+                "selected_device": selected_device,
+                "capture_mode": "virtual_cable",
+                "mode_label": "Virtual Cable Mode"
+            })
+
+            broadcaster_thread.start()
+
+            try:
+                with sd.InputStream(
+                    device=dev_index,
+                    channels=2,
+                    samplerate=target_srate,
+                    blocksize=blocksize,
+                    dtype="float32"
+                ) as stream:
+                    while streaming_state["is_streaming"]:
+                        data, overflowed = stream.read(blocksize)
+                        peak = float(np.max(np.abs(data)))
+                        rms = float(np.sqrt(np.mean(data ** 2)))
+                        streaming_state["peak_level"] = peak
+                        streaming_state["rms_level"] = rms
+
+                        t0_proc = time.perf_counter()
+                        int16_data = np.ascontiguousarray((data * 32767).clip(-32768, 32767).astype(np.int16))
+                        raw_bytes = int16_data.tobytes()
+                        proc_latency_ms = (time.perf_counter() - t0_proc) * 1000.0
+                        cap_latency_ms = (len(data) / float(target_srate)) * 1000.0
+
+                        output_engine.feed_live_chunk(
+                            raw_bytes,
+                            source_rate=target_srate,
+                            channels=2,
+                            cap_lat_ms=cap_latency_ms,
+                            proc_lat_ms=proc_latency_ms
+                        )
+
+                        try:
+                            audio_queue.put_nowait(raw_bytes)
+                        except queue.Full:
+                            try:
+                                audio_queue.get_nowait()
+                            except queue.Empty:
+                                pass
+                            audio_queue.put_nowait(raw_bytes)
+                return
+            except Exception as e:
+                print(f"[Live Stream Warning] VB-CABLE input stream error: {e}. Falling back to loopback capture...")
+                # Fall through to loopback capture
+
+        # FALLBACK: WASAPI Loopback Capture
+        if not SOUNDCARD_AVAILABLE:
+            print("[Live Stream Error] soundcard library not available for loopback capture.")
+            with streaming_lock:
+                streaming_state["is_streaming"] = False
+            socketio.emit("stream_error", {"message": "Audio capture library not available."})
+            return
+
         if selected_device and selected_device != "auto":
             mic = get_mic_by_name(selected_device)
         else:
@@ -744,7 +931,6 @@ def _loopback_stream_worker():
             socketio.emit("stream_error", {"message": "No loopback audio device found."})
             return
 
-        # Prefer 48000 Hz native WASAPI sample rate; fallback to 44100 Hz if unsupported
         target_srate = 48000
         try:
             with mic.recorder(samplerate=48000, channels=2) as test_rec:
@@ -752,41 +938,46 @@ def _loopback_stream_worker():
         except Exception:
             target_srate = 44100
 
+        blocksize = 480  # ~10ms at 48kHz
+
         with streaming_lock:
             streaming_state["is_streaming"] = True
             streaming_state["device_name"] = mic.name
             streaming_state["samplerate"] = target_srate
             streaming_state["channels"] = 2
             streaming_state["selected_device"] = selected_device
+            streaming_state["capture_mode"] = "loopback_fallback"
+            streaming_state["mode_label"] = "Echo-prone mode (Direct Loopback)"
 
-        print(f"[Live Stream] Started capturing system audio from '{mic.name}' @ {target_srate}Hz...")
+        print(f"[Live Stream] Started capturing system audio (Direct Loopback) from '{mic.name}' @ {target_srate}Hz (blocksize={blocksize})...")
         socketio.emit("stream_started", {
             "samplerate": target_srate,
             "channels": 2,
             "device_name": mic.name,
-            "selected_device": selected_device
+            "selected_device": selected_device,
+            "capture_mode": "loopback_fallback",
+            "mode_label": "Echo-prone mode (Direct Loopback)"
         })
 
-        broadcaster_thread.start()
+        if not broadcaster_thread.is_alive():
+            broadcaster_thread.start()
 
         # Recording loop with seamless auto-device switching
         while streaming_state["is_streaming"]:
             try:
-                with mic.recorder(samplerate=target_srate, channels=2) as rec:
+                with mic.recorder(samplerate=target_srate, channels=2, blocksize=blocksize) as rec:
                     silent_count = 0
                     while streaming_state["is_streaming"]:
-                        data = rec.record(numframes=2048)
+                        data = rec.record(numframes=blocksize)
                         peak = float(np.max(np.abs(data)))
                         rms = float(np.sqrt(np.mean(data**2)))
                         streaming_state["peak_level"] = peak
                         streaming_state["rms_level"] = rms
 
-                        # If in auto mode and current source has been silent for ~2.5s (60 chunks),
-                        # probe if another loopback device (e.g. FxSound / Realtek) has active sound
                         if selected_device == "auto":
                             if peak < 0.001:
                                 silent_count += 1
-                                if silent_count >= 60:
+                                if silent_count >= 250:  # ~2.5s of silence at 10ms blocks
                                     silent_count = 0
                                     alt_mic = detect_active_loopback_mic()
                                     if alt_mic and alt_mic.name != mic.name:
@@ -797,20 +988,20 @@ def _loopback_stream_worker():
                                             "samplerate": target_srate,
                                             "channels": 2,
                                             "device_name": mic.name,
-                                            "selected_device": selected_device
+                                            "selected_device": selected_device,
+                                            "capture_mode": "loopback_fallback",
+                                            "mode_label": "Echo-prone mode (Direct Loopback)"
                                         })
-                                        break # Reopen recorder with new mic
+                                        break
                             else:
                                 silent_count = 0
 
-                        # Convert float32 [-1.0, 1.0] to 16-bit PCM integer bytes (C-contiguous interleaved stereo)
                         t0_proc = time.perf_counter()
                         int16_data = np.ascontiguousarray((data * 32767).clip(-32768, 32767).astype(np.int16))
                         raw_bytes = int16_data.tobytes()
                         proc_latency_ms = (time.perf_counter() - t0_proc) * 1000.0
                         cap_latency_ms = (len(data) / float(target_srate)) * 1000.0
 
-                        # Dispatch to local physical output endpoints (Bluetooth, USB, Speakers, AUX)
                         output_engine.feed_live_chunk(
                             raw_bytes,
                             source_rate=target_srate,
@@ -819,7 +1010,6 @@ def _loopback_stream_worker():
                             proc_lat_ms=proc_latency_ms
                         )
 
-                        # Enqueue chunk without blocking recording; drop oldest on congestion
                         try:
                             audio_queue.put_nowait(raw_bytes)
                         except queue.Full:
@@ -834,7 +1024,6 @@ def _loopback_stream_worker():
                     time.sleep(0.2)
                 else:
                     break
-
     except Exception as e:
         print(f"[Live Stream Error] Streaming exception: {e}")
     finally:
@@ -860,6 +1049,12 @@ def start_live_stream():
         stop_audio()
         playback_state["is_playing"] = False
         streaming_state["is_streaming"] = True
+
+    # Ensure blacklisted endpoints are never active in output_engine
+    with output_engine.lock:
+        for s_id, cfg in list(output_engine.settings.items()):
+            if is_blacklisted_playback_endpoint(s_id):
+                cfg["selected"] = False
 
     # Start multi-output routing on selected physical endpoints
     output_engine.start_live_routing(source_rate=48000, channels=2)
