@@ -132,6 +132,7 @@ public class MainViewModel : ViewModelBase
                 _engine.Profile = value;
                 OnPropertyChanged(nameof(SelectedBufferProfile));
                 OnPropertyChanged(nameof(IsBufferProfileLow));
+                OnPropertyChanged(nameof(IsBufferProfileLowLatencyWiredOnly));
                 OnPropertyChanged(nameof(IsBufferProfileBalanced));
                 OnPropertyChanged(nameof(IsBufferProfileSafe));
             }
@@ -142,6 +143,12 @@ public class MainViewModel : ViewModelBase
     {
         get => SelectedBufferProfile == BufferProfile.Low;
         set { if (value) SelectedBufferProfile = BufferProfile.Low; }
+    }
+
+    public bool IsBufferProfileLowLatencyWiredOnly
+    {
+        get => SelectedBufferProfile == BufferProfile.LowLatencyWiredOnly;
+        set { if (value) SelectedBufferProfile = BufferProfile.LowLatencyWiredOnly; }
     }
 
     public bool IsBufferProfileBalanced
@@ -172,13 +179,43 @@ public class MainViewModel : ViewModelBase
     public bool CheckCableInput
     {
         get => _checkCableInput;
-        set => SetProperty(ref _checkCableInput, value);
+        set
+        {
+            if (SetProperty(ref _checkCableInput, value))
+            {
+                OnPropertyChanged(nameof(IsDriverInstalled));
+                OnPropertyChanged(nameof(IsDriverMissing));
+            }
+        }
     }
 
     public bool CheckCableOutput
     {
         get => _checkCableOutput;
-        set => SetProperty(ref _checkCableOutput, value);
+        set
+        {
+            if (SetProperty(ref _checkCableOutput, value))
+            {
+                OnPropertyChanged(nameof(IsDriverInstalled));
+                OnPropertyChanged(nameof(IsDriverMissing));
+            }
+        }
+    }
+
+    public bool IsDriverInstalled => CheckCableInput && CheckCableOutput;
+    public bool IsDriverMissing => !IsDriverInstalled;
+
+    public bool RestorePreviousOutputOnExit
+    {
+        get => DefaultDeviceSwitcher.RestoreOnExit;
+        set
+        {
+            if (DefaultDeviceSwitcher.RestoreOnExit != value)
+            {
+                DefaultDeviceSwitcher.RestoreOnExit = value;
+                OnPropertyChanged(nameof(RestorePreviousOutputOnExit));
+            }
+        }
     }
 
     public bool CheckCableDefault
@@ -201,6 +238,9 @@ public class MainViewModel : ViewModelBase
     public ICommand RecheckSetupCommand { get; }
     public ICommand ToggleSetupPanelCommand { get; }
     public ICommand ToggleDiagnosticsCommand { get; }
+    public ICommand MakeCableInputDefaultCommand { get; }
+    public ICommand RestorePreviousDefaultCommand { get; }
+    public ICommand InstallDriverCommand { get; }
 
     public MainViewModel(IAudioEngine engine)
     {
@@ -218,6 +258,9 @@ public class MainViewModel : ViewModelBase
         RecheckSetupCommand = new RelayCommand(RunSetupChecks);
         ToggleSetupPanelCommand = new RelayCommand(() => IsSetupPanelExpanded = !IsSetupPanelExpanded);
         ToggleDiagnosticsCommand = new RelayCommand(() => IsDiagnosticsExpanded = !IsDiagnosticsExpanded);
+        MakeCableInputDefaultCommand = new RelayCommand(MakeCableInputDefault);
+        RestorePreviousDefaultCommand = new RelayCommand(RestorePreviousDefault);
+        InstallDriverCommand = new RelayCommand(InstallDriver);
 
         // Bind engine events
         _engine.DefaultDeviceChanged += OnDefaultDeviceChanged;
@@ -267,11 +310,53 @@ public class MainViewModel : ViewModelBase
         CheckCableOutput = result.CableOutputPresent;
         CheckCableDefault = result.CableInputIsDefault;
         IsCableInputDefault = result.CableInputIsDefault || _engine.IsCableInputDefault;
+        OnPropertyChanged(nameof(IsDriverInstalled));
+        OnPropertyChanged(nameof(IsDriverMissing));
 
         // Automatically expand setup panel if any check fails
         if (!result.CableInputPresent || !result.CableOutputPresent || !result.CableInputIsDefault)
         {
             IsSetupPanelExpanded = true;
+        }
+    }
+
+    private void MakeCableInputDefault()
+    {
+        bool success = DefaultDeviceSwitcher.MakeCableInputDefault();
+        RunSetupChecks();
+        if (!success)
+        {
+            WpfMessageBox.Show("Could not set MultiAudio (CABLE Input) as default device automatically. Windows Sound Settings has been opened for manual selection.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void RestorePreviousDefault()
+    {
+        bool success = DefaultDeviceSwitcher.RestorePreviousDefault();
+        RunSetupChecks();
+        if (!success)
+        {
+            WpfMessageBox.Show("No previous default audio device was saved or the device is no longer available.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private async void InstallDriver()
+    {
+        var result = await System.Threading.Tasks.Task.Run(() => DriverSetup.InstallDriver());
+        RunSetupChecks();
+        RefreshDevices();
+
+        if (result == DriverInstallResult.Success)
+        {
+            WpfMessageBox.Show("VB-CABLE Driver installed successfully!", "MultiAudio Setup", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else if (result == DriverInstallResult.RestartRequired)
+        {
+            WpfMessageBox.Show("VB-CABLE Driver was installed, but Windows requires a system restart before the audio endpoints become active.", "System Restart Required", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            WpfMessageBox.Show("Could not complete driver installation automatically. The VB-Audio website has been opened in your browser for manual download.", "MultiAudio Driver Setup", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -335,7 +420,21 @@ public class MainViewModel : ViewModelBase
     {
         WpfApplication.Current?.Dispatcher.InvokeAsync(() =>
         {
-            Diagnostics.Update(snapshot, id => Devices.FirstOrDefault(d => d.Id == id)?.Name ?? id);
+            Diagnostics.Update(snapshot, id =>
+            {
+                var dev = Devices.FirstOrDefault(d => d.Id == id);
+                return (dev?.Name ?? id, dev?.DriverLatencyMs ?? 25.0, dev?.MeasuredLatencyMs);
+            });
+
+            // Update TargetMs on active device item view models
+            foreach (var (devId, diag) in snapshot.Devices)
+            {
+                var dev = Devices.FirstOrDefault(d => d.Id == devId);
+                if (dev != null && diag.TargetMs > 0)
+                {
+                    dev.TargetMs = diag.TargetMs;
+                }
+            }
 
             if (snapshot.CaptureRms > 0.001f && !CheckSignalReceived)
             {

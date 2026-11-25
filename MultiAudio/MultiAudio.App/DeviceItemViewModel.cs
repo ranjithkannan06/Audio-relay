@@ -127,6 +127,21 @@ public class DeviceItemViewModel : ViewModelBase
         }
     }
 
+    private double _targetMs = 10.0;
+    public double TargetMs
+    {
+        get => _targetMs;
+        set
+        {
+            if (SetProperty(ref _targetMs, value))
+            {
+                OnPropertyChanged(nameof(BufferTargetText));
+            }
+        }
+    }
+
+    public string BufferTargetText => $"buffer target: {TargetMs:F0} ms (auto)";
+
     public DeviceStreamingState State
     {
         get => _state;
@@ -143,30 +158,44 @@ public class DeviceItemViewModel : ViewModelBase
 
     public string StateText => State switch
     {
-        DeviceStreamingState.Playing => "Playing",
+        DeviceStreamingState.Playing => !_engine.IsRoutingActive ? "Paused" : "Playing",
         DeviceStreamingState.Gated => "Gated",
         DeviceStreamingState.Resetting => "Resetting",
+        DeviceStreamingState.Starved => "Starved",
         DeviceStreamingState.Error => "Error",
         _ => State.ToString()
     };
 
     public Brush StateBrush => State switch
     {
-        DeviceStreamingState.Playing => new SolidColorBrush(Color.FromRgb(34, 197, 94)),   // #22c55e (green)
+        DeviceStreamingState.Playing => !_engine.IsRoutingActive
+            ? new SolidColorBrush(Color.FromRgb(245, 158, 11))  // #f59e0b (amber)
+            : new SolidColorBrush(Color.FromRgb(34, 197, 94)),   // #22c55e (green)
         DeviceStreamingState.Gated => new SolidColorBrush(Color.FromRgb(161, 161, 170)), // #a1a1aa (gray)
         DeviceStreamingState.Resetting => new SolidColorBrush(Color.FromRgb(245, 158, 11)), // #f59e0b (amber)
+        DeviceStreamingState.Starved => new SolidColorBrush(Color.FromRgb(239, 68, 68)),    // #ef4444 (red)
         DeviceStreamingState.Error => new SolidColorBrush(Color.FromRgb(239, 68, 68)),    // #ef4444 (red)
         _ => Brushes.Gray
     };
 
     public Brush StateBackground => State switch
     {
-        DeviceStreamingState.Playing => new SolidColorBrush(Color.FromArgb(40, 34, 197, 94)),
+        DeviceStreamingState.Playing => !_engine.IsRoutingActive
+            ? new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)) // translucent amber
+            : new SolidColorBrush(Color.FromArgb(40, 34, 197, 94)),
         DeviceStreamingState.Gated => new SolidColorBrush(Color.FromArgb(40, 161, 161, 170)),
         DeviceStreamingState.Resetting => new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)),
+        DeviceStreamingState.Starved => new SolidColorBrush(Color.FromArgb(40, 239, 68, 68)),
         DeviceStreamingState.Error => new SolidColorBrush(Color.FromArgb(40, 239, 68, 68)),
         _ => Brushes.Transparent
     };
+
+    public void NotifyRoutingStateChanged()
+    {
+        OnPropertyChanged(nameof(StateText));
+        OnPropertyChanged(nameof(StateBrush));
+        OnPropertyChanged(nameof(StateBackground));
+    }
 
     public string? LastError
     {
@@ -204,6 +233,19 @@ public class DeviceItemViewModel : ViewModelBase
         IncreaseDelayCommand = new RelayCommand(() => DelayMs += 5.0);
         ToggleMuteCommand = new RelayCommand(() => Muted = !Muted);
         ResetCommand = new RelayCommand(Reset);
+
+        _engine.DefaultDeviceChanged += _ =>
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.InvokeAsync(NotifyRoutingStateChanged);
+            }
+            else
+            {
+                NotifyRoutingStateChanged();
+            }
+        };
     }
 
     public void UpdatePendingLevels(float peak, float rms)

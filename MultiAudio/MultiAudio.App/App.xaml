@@ -7,23 +7,31 @@
         <!-- Modern Fonts and Colors -->
         <FontFamily x:Key="AppFont">Segoe UI Variable Text, Segoe UI, sans-serif</FontFamily>
         <SolidColorBrush x:Key="BgDark" Color="#18181b" />
-        <SolidColorBrush x:Key="CardDark" Color="#27272a" />
-        <SolidColorBrush x:Key="CardDarker" Color="#1f1f23" />
+        <SolidColorBrush x:Key="HeaderDark" Color="#1c1c20" />
+        <SolidColorBrush x:Key="CardDark" Color="#202024" />
+        <SolidColorBrush x:Key="CardDarkHover" Color="#27272a" />
+        <SolidColorBrush x:Key="CardDarker" Color="#18181b" />
         <SolidColorBrush x:Key="BorderDark" Color="#3f3f46" />
+        <SolidColorBrush x:Key="BorderSubtle" Color="#2e2e33" />
         <SolidColorBrush x:Key="AccentBlue" Color="#3b82f6" />
+        <SolidColorBrush x:Key="AccentLightBlue" Color="#60a5fa" />
         <SolidColorBrush x:Key="TextWhite" Color="#f4f4f5" />
         <SolidColorBrush x:Key="TextMuted" Color="#a1a1aa" />
+        <SolidColorBrush x:Key="TextSecondary" Color="#d4d4d8" />
 
-        <!-- Modern Toggle Switch Style -->
+        <!-- Modern Toggle Switch Style with 32px height hit area -->
         <Style x:Key="ToggleSwitchStyle" TargetType="CheckBox">
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="44" />
+            <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Grid Background="Transparent">
-                            <Border x:Name="SwitchTrack" Width="38" Height="20" CornerRadius="10" Background="#3f3f46" BorderBrush="#52525b" BorderThickness="1">
+                        <Grid Background="Transparent" Height="32" VerticalAlignment="Center">
+                            <Border x:Name="SwitchTrack" Width="40" Height="22" CornerRadius="11" Background="#3f3f46" BorderBrush="#52525b" BorderThickness="1">
                                 <Canvas>
-                                    <Ellipse x:Name="SwitchThumb" Width="14" Height="14" Canvas.Left="3" Canvas.Top="2" Fill="#ffffff">
+                                    <Ellipse x:Name="SwitchThumb" Width="16" Height="16" Canvas.Left="3" Canvas.Top="2" Fill="#ffffff">
                                         <Ellipse.Effect>
                                             <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.3"/>
                                         </Ellipse.Effect>
@@ -35,7 +43,7 @@
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="SwitchTrack" Property="Background" Value="#3b82f6" />
                                 <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="#60a5fa" />
-                                <Setter TargetName="SwitchThumb" Property="Canvas.Left" Value="19" />
+                                <Setter TargetName="SwitchThumb" Property="Canvas.Left" Value="20" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="SwitchTrack" Property="Opacity" Value="0.5" />
@@ -46,21 +54,23 @@
             </Setter>
         </Style>
 
-        <!-- Modern Dark Slider Style -->
+        <!-- Modern Dark Slider Style with Height >= 32px and larger thumb -->
         <Style x:Key="ModernSliderStyle" TargetType="Slider">
             <Setter Property="Stylus.IsPressAndHoldEnabled" Value="false"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#3b82f6"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
-                        <Grid VerticalAlignment="Center">
+                        <Grid VerticalAlignment="Center" Height="32" Background="Transparent">
                             <Track x:Name="PART_Track">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="{x:Static Slider.DecreaseLarge}">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="#3b82f6" Height="4" CornerRadius="2" Margin="0,0,-4,0"/>
+                                                <Border Background="#3b82f6" Height="6" CornerRadius="3" Margin="0,0,-4,0"/>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -69,7 +79,7 @@
                                     <RepeatButton Command="{x:Static Slider.IncreaseLarge}">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="#3f3f46" Height="4" CornerRadius="2" Margin="-4,0,0,0"/>
+                                                <Border Background="#3f3f46" Height="6" CornerRadius="3" Margin="-4,0,0,0"/>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -78,11 +88,13 @@
                                     <Thumb>
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
-                                                <Ellipse Width="14" Height="14" Fill="#ffffff" Stroke="#3b82f6" StrokeThickness="2" Cursor="Hand">
-                                                    <Ellipse.Effect>
-                                                        <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.3"/>
-                                                    </Ellipse.Effect>
-                                                </Ellipse>
+                                                <Grid Width="28" Height="28" Background="Transparent">
+                                                    <Ellipse Width="18" Height="18" Fill="#ffffff" Stroke="#3b82f6" StrokeThickness="2" Cursor="Hand" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Ellipse.Effect>
+                                                            <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.3"/>
+                                                        </Ellipse.Effect>
+                                                    </Ellipse>
+                                                </Grid>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -94,11 +106,14 @@
             </Setter>
         </Style>
 
-        <!-- Subtle Icon/Tool Button Style -->
+        <!-- Modern Tool Button Style: Height >= 32px, MinWidth >= 32px -->
         <Style x:Key="ToolButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#d4d4d8"/>
             <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="32"/>
+            <Setter Property="Height" Value="32"/>
             <Setter Property="Padding" Value="6,4"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontSize" Value="13"/>
@@ -122,20 +137,22 @@
             </Setter>
         </Style>
 
-        <!-- Small Step Button Style -->
+        <!-- Modern Step Button Style: Height >= 32px -->
         <Style x:Key="StepButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="#3f3f46"/>
             <Setter Property="Foreground" Value="#f4f4f5"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="BorderBrush" Value="#52525b"/>
-            <Setter Property="Padding" Value="6,2"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -146,6 +163,44 @@
                                 <Setter TargetName="Border" Property="Background" Value="#27272a"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Modern Dark ScrollBar Thumb and Track -->
+        <Style x:Key="ModernScrollBarThumb" TargetType="{x:Type Thumb}">
+            <Setter Property="OverridesDefaultStyle" Value="true" />
+            <Setter Property="IsTabStop" Value="false" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Thumb}">
+                        <Border Background="#3f3f46" CornerRadius="3" Margin="2,0" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="true">
+                    <Setter Property="Background" Value="#52525b" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style TargetType="{x:Type ScrollBar}">
+            <Setter Property="Stylus.IsFlicksEnabled" Value="false" />
+            <Setter Property="Foreground" Value="#3f3f46" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ScrollBar}">
+                        <Grid x:Name="GridRoot" Width="8" Background="{TemplateBinding Background}">
+                            <Track x:Name="PART_Track" IsDirectionReversed="true">
+                                <Track.Thumb>
+                                    <Thumb Style="{StaticResource ModernScrollBarThumb}" />
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>

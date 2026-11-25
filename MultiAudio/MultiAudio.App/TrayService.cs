@@ -65,6 +65,7 @@ public class TrayService : IDisposable
         _window.Show();
         _window.WindowState = WindowState.Normal;
         _window.Activate();
+        _window.Topmost = true;
         _window.Focus();
     }
 
@@ -77,9 +78,11 @@ public class TrayService : IDisposable
     public void PositionWindowNearTray()
     {
         var workArea = SystemParameters.WorkArea;
-        // Position window above taskbar in bottom-right corner
-        _window.Left = workArea.Right - _window.Width - 14;
-        _window.Top = workArea.Bottom - _window.Height - 14;
+        var width = _window.ActualWidth > 0 ? _window.ActualWidth : (_window.Width > 0 ? _window.Width : 420);
+        var height = _window.ActualHeight > 0 ? _window.ActualHeight : (_window.Height > 0 ? _window.Height : 580);
+        // Position window above taskbar in bottom-right corner with 12px margin
+        _window.Left = workArea.Right - width - 12;
+        _window.Top = workArea.Bottom - height - 12;
     }
 
     private void ExitApp()
@@ -92,6 +95,19 @@ public class TrayService : IDisposable
 
     private static Icon CreateApplicationIcon()
     {
+        var iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app.ico");
+        if (System.IO.File.Exists(iconPath))
+        {
+            try
+            {
+                return new Icon(iconPath, SystemInformation.SmallIconSize);
+            }
+            catch
+            {
+                // Fall back to runtime generation
+            }
+        }
+
         // Generate crisp modern icon programmatically
         using var bmp = new Bitmap(32, 32);
         using var g = Graphics.FromImage(bmp);

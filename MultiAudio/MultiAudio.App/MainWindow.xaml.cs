@@ -13,6 +13,23 @@ public partial class MainWindow : Window
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = _viewModel;
+
+        try
+        {
+            var processPath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(processPath) && System.IO.File.Exists(processPath))
+            {
+                using var icon = System.Drawing.Icon.ExtractAssociatedIcon(processPath);
+                if (icon != null)
+                {
+                    Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                        icon.Handle,
+                        Int32Rect.Empty,
+                        System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                }
+            }
+        }
+        catch { }
     }
 
     private void OnHeaderMouseDown(object sender, MouseButtonEventArgs e)
@@ -41,5 +58,14 @@ public partial class MainWindow : Window
     private void OnDiagnosticsHeaderClick(object sender, MouseButtonEventArgs e)
     {
         _viewModel.IsDiagnosticsExpanded = !_viewModel.IsDiagnosticsExpanded;
+    }
+
+    protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == System.Windows.Input.Key.Escape)
+        {
+            Hide();
+        }
     }
 }
