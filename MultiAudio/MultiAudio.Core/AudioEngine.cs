@@ -18,6 +18,8 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
     private WasapiCapture? _capture;
     private MMDevice? _captureDevice;
+    private bool _captureMmcssRegistered;
+    private MmcssHelper.MmcssScope? _captureMmcssScope;
     private System.Threading.Timer? _diagnosticsTimer;
 
     private float _masterVolume = 1.0f;
@@ -153,6 +155,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
             {
                 foreach (var pipeline in _pipelines.Values)
                 {
+                    pipeline.SetRoutingActive(isCableInput);
                     if (!isCableInput)
                     {
                         pipeline.SetEnabled(false);
@@ -215,6 +218,10 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
             catch { }
             _capture = null;
         }
+
+        _captureMmcssScope?.Dispose();
+        _captureMmcssScope = null;
+        _captureMmcssRegistered = false;
     }
 
     private void OnCaptureRecordingStopped(object? sender, StoppedEventArgs e)
@@ -229,6 +236,20 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
     private void OnCaptureDataAvailable(object? sender, WaveInEventArgs e)
     {
         if (e.BytesRecorded <= 0 || _capture == null) return;
+
+        // REAL-TIME HYGIENE: Gate capture push when routing is not active
+        if (!IsRoutingActive)
+        {
+            _currentCaptureRms = 0.0f;
+            return;
+        }
+
+        // Register MMCSS on capture thread
+        if (!_captureMmcssRegistered)
+        {
+            _captureMmcssRegistered = true;
+            _captureMmcssScope = MmcssHelper.RegisterProAudio();
+        }
 
         Interlocked.Increment(ref _captureChunksCounter);
 
@@ -304,6 +325,10 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         // Push captured audio to all eligible device pipelines
         foreach (var pipeline in _pipelines.Values)
         {
+            if (_profile == BufferProfile.LowLatencyWiredOnly && pipeline.Info.IsBluetooth)
+            {
+                continue;
+            }
             pipeline.PushAudio(_captureStereoBuffer, requiredStereoSamples);
         }
     }
@@ -426,6 +451,10 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         {
             foreach (var pipeline in _pipelines.Values)
             {
+                if (_profile == BufferProfile.LowLatencyWiredOnly && pipeline.Info.IsBluetooth)
+                {
+                    pipeline.SetEnabled(false);
+                }
                 pipeline.Reset(_profile);
             }
         }
@@ -437,6 +466,11 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
         int chunksPerSecond = Interlocked.Exchange(ref _captureChunksCounter, 0);
 
+        foreach (var pipeline in _pipelines.Values)
+        {
+            pipeline.CheckStall();
+        }
+
         var snapshot = new DiagnosticsSnapshot
         {
             CaptureRms = _currentCaptureRms,
@@ -444,9 +478,19 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
             Devices = _pipelines.ToDictionary(kvp => kvp.Key, kvp => new DeviceDiagnostics
             {
                 BufferFillPercent = kvp.Value.Diagnostics.BufferFillPercent,
+                QueuedMs = kvp.Value.Diagnostics.QueuedMs,
                 Underruns = kvp.Value.Diagnostics.Underruns,
                 Overflows = kvp.Value.Diagnostics.Overflows,
-                ResampleRatio = kvp.Value.Diagnostics.ResampleRatio
+                UnderrunEvents = kvp.Value.Diagnostics.UnderrunEvents,
+                UnderrunFrames = kvp.Value.Diagnostics.UnderrunFrames,
+                OverflowEvents = kvp.Value.Diagnostics.OverflowEvents,
+                OverflowFrames = kvp.Value.Diagnostics.OverflowFrames,
+                SkipEvents = kvp.Value.Diagnostics.SkipEvents,
+                DriftPpm = kvp.Value.Diagnostics.DriftPpm,
+                ResampleRatio = kvp.Value.Diagnostics.ResampleRatio,
+                TargetMs = kvp.Value.Diagnostics.TargetMs,
+                IsStarved = kvp.Value.Diagnostics.IsStarved,
+                IsStandingQueue = kvp.Value.Diagnostics.IsStandingQueue
             })
         };
 

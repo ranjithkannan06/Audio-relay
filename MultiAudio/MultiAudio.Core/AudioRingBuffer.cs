@@ -1,30 +1,43 @@
 using System;
+using System.Threading;
 
 namespace MultiAudio.Core;
 
 /// <summary>
-/// Thread-safe circular buffer for interleaved multi-channel float audio samples.
-/// Supports smooth delay adjustments, underflow zero-fill, and overflow tracking.
+/// High-performance lock-free Single-Producer Single-Consumer (SPSC) circular buffer
+/// for interleaved multi-channel float audio samples.
+/// Supports smooth delay adjustments, underflow zero-fill, and separate tracking
+/// of events, frames, and raw samples.
 /// </summary>
 public class AudioRingBuffer
 {
     private readonly float[] _buffer;
     private readonly int _capacitySamples;
-    private readonly object _lock = new();
+    private readonly int _channels;
 
-    private int _readPos;
-    private int _writePos;
-    private int _availableSamples;
+    // SPSC monotonic sequence counters
+    private long _writePos;
+    private long _readPos;
+
+    private long _underflowEvents;
+    private long _underflowFrames;
+    private long _underflowSamples;
+    private long _overflowEvents;
+    private long _overflowFrames;
+    private long _overflowSamples;
 
     public int CapacitySamples => _capacitySamples;
+    public int Channels => _channels;
+    public int TargetRetainSamples { get; set; }
+
     public int AvailableSamples
     {
         get
         {
-            lock (_lock)
-            {
-                return _availableSamples;
-            }
+            long w = Volatile.Read(ref _writePos);
+            long r = Volatile.Read(ref _readPos);
+            long avail = w - r;
+            return (int)Math.Clamp(avail, 0, _capacitySamples);
         }
     }
 
@@ -32,25 +45,35 @@ public class AudioRingBuffer
     {
         get
         {
-            lock (_lock)
-            {
-                return _capacitySamples > 0 ? (float)_availableSamples / _capacitySamples : 0f;
-            }
+            int avail = AvailableSamples;
+            return _capacitySamples > 0 ? (float)avail / _capacitySamples : 0f;
         }
     }
 
-    public long UnderflowCount { get; private set; }
-    public long OverflowCount { get; private set; }
+    public long UnderrunEvents => Volatile.Read(ref _underflowEvents);
+    public long UnderrunFrames => Volatile.Read(ref _underflowFrames);
+    public long OverflowEvents => Volatile.Read(ref _overflowEvents);
+    public long OverflowFrames => Volatile.Read(ref _overflowFrames);
 
-    public AudioRingBuffer(int capacitySamples)
+    // Backward-compatible properties (report raw samples for existing test assertions)
+    public long UnderflowCount => Volatile.Read(ref _underflowSamples);
+    public long OverflowCount => Volatile.Read(ref _overflowSamples);
+
+    public AudioRingBuffer(int capacitySamples, int channels = 2)
     {
         if (capacitySamples <= 0)
             throw new ArgumentOutOfRangeException(nameof(capacitySamples), "Capacity must be positive.");
 
         _capacitySamples = capacitySamples;
-        _buffer = new float[capacitySamples];
+        _channels = Math.Max(1, channels);
+        _buffer = new float[_capacitySamples];
     }
 
+    /// <summary>
+    /// Writes audio samples into the ring buffer (Producer thread only).
+    /// Drops oldest samples and records overflow if buffer capacity is exceeded.
+    /// Lock-free SPSC.
+    /// </summary>
     public int Write(float[] source, int offset, int count)
     {
         if (source == null) throw new ArgumentNullException(nameof(source));
@@ -59,32 +82,50 @@ public class AudioRingBuffer
 
         if (count == 0) return 0;
 
-        lock (_lock)
+        long r = Volatile.Read(ref _readPos);
+        long w = _writePos; // only producer writes to _writePos
+
+        long available = w - r;
+        long freeSpace = _capacitySamples - available;
+
+        if (count > freeSpace)
         {
-            int freeSpace = _capacitySamples - _availableSamples;
-            if (count > freeSpace)
+            long overflow = count - freeSpace;
+            Interlocked.Increment(ref _overflowEvents);
+            Interlocked.Add(ref _overflowFrames, overflow / _channels);
+            Interlocked.Add(ref _overflowSamples, overflow);
+
+            long drop = overflow;
+            if (TargetRetainSamples > 0)
             {
-                int overflow = count - freeSpace;
-                OverflowCount += overflow;
-                // Drop oldest samples to make room for new audio
-                _readPos = (_readPos + overflow) % _capacitySamples;
-                _availableSamples -= overflow;
+                long desiredAvail = Math.Min(TargetRetainSamples, _capacitySamples - count);
+                drop = Math.Max(overflow, (available + count) - desiredAvail);
             }
 
-            int first = Math.Min(count, _capacitySamples - _writePos);
-            Array.Copy(source, offset, _buffer, _writePos, first);
-            int second = count - first;
-            if (second > 0)
-            {
-                Array.Copy(source, offset + first, _buffer, 0, second);
-            }
-
-            _writePos = (_writePos + count) % _capacitySamples;
-            _availableSamples += count;
-            return count;
+            r += drop;
+            Volatile.Write(ref _readPos, r);
         }
+
+        // Circular copy into buffer
+        int startIdx = (int)((w % _capacitySamples + _capacitySamples) % _capacitySamples);
+        int first = Math.Min(count, _capacitySamples - startIdx);
+        Array.Copy(source, offset, _buffer, startIdx, first);
+
+        int second = count - first;
+        if (second > 0)
+        {
+            Array.Copy(source, offset + first, _buffer, 0, second);
+        }
+
+        Volatile.Write(ref _writePos, w + count);
+        return count;
     }
 
+    /// <summary>
+    /// Reads audio samples from the ring buffer (Consumer thread only).
+    /// Zero-fills missing samples and records underrun if starved.
+    /// Lock-free SPSC.
+    /// </summary>
     public int Read(float[] destination, int offset, int count)
     {
         if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -93,96 +134,152 @@ public class AudioRingBuffer
 
         if (count == 0) return 0;
 
-        lock (_lock)
+        long w = Volatile.Read(ref _writePos);
+        long r = _readPos; // only consumer writes to _readPos
+
+        long available = w - r;
+        int toRead = (int)Math.Min(count, Math.Max(0, available));
+
+        if (toRead > 0)
         {
-            int toRead = Math.Min(count, _availableSamples);
+            int startIdx = (int)((r % _capacitySamples + _capacitySamples) % _capacitySamples);
+            int first = Math.Min(toRead, _capacitySamples - startIdx);
+            Array.Copy(_buffer, startIdx, destination, offset, first);
 
-            if (toRead > 0)
+            int second = toRead - first;
+            if (second > 0)
             {
-                int first = Math.Min(toRead, _capacitySamples - _readPos);
-                Array.Copy(_buffer, _readPos, destination, offset, first);
-                int second = toRead - first;
-                if (second > 0)
-                {
-                    Array.Copy(_buffer, 0, destination, offset + first, second);
-                }
-
-                _readPos = (_readPos + toRead) % _capacitySamples;
-                _availableSamples -= toRead;
+                Array.Copy(_buffer, 0, destination, offset + first, second);
             }
 
-            // Handle underflow: zero-fill missing samples
-            if (toRead < count)
-            {
-                int missing = count - toRead;
-                Array.Clear(destination, offset + toRead, missing);
-                UnderflowCount += missing;
-            }
-
-            return toRead;
+            Volatile.Write(ref _readPos, r + toRead);
         }
+
+        // Handle underrun: zero-fill remaining requested samples
+        if (toRead < count)
+        {
+            int missing = count - toRead;
+            Array.Clear(destination, offset + toRead, missing);
+            Interlocked.Increment(ref _underflowEvents);
+            Interlocked.Add(ref _underflowFrames, missing / _channels);
+            Interlocked.Add(ref _underflowSamples, missing);
+        }
+
+        return toRead;
     }
 
     public void PreseedSilence(int samples)
     {
-        lock (_lock)
-        {
-            Clear();
-            int seed = Math.Min(samples, _capacitySamples);
-            Array.Clear(_buffer, 0, _capacitySamples);
-            _readPos = 0;
-            _writePos = seed % _capacitySamples;
-            _availableSamples = seed;
-        }
+        Clear();
+        int seed = Math.Min(samples, _capacitySamples);
+        Array.Clear(_buffer, 0, _capacitySamples);
+        Volatile.Write(ref _readPos, 0);
+        Volatile.Write(ref _writePos, seed);
     }
 
     public void AdjustDelay(int sampleDelta)
     {
-        lock (_lock)
+        if (sampleDelta > 0)
         {
-            if (sampleDelta > 0)
-            {
-                // Increasing delay: shift read position back (insert silence at read head)
-                int safeDelta = Math.Min(sampleDelta, _capacitySamples);
-                _readPos = (_readPos - safeDelta + _capacitySamples) % _capacitySamples;
-                _availableSamples = Math.Min(_capacitySamples, _availableSamples + safeDelta);
+            // Increasing delay: shift read position back (insert silence at read head)
+            int safeDelta = Math.Min(sampleDelta, _capacitySamples);
+            long r = Volatile.Read(ref _readPos) - safeDelta;
+            Volatile.Write(ref _readPos, r);
 
-                // Zero out the newly inserted delay region
-                int first = Math.Min(safeDelta, _capacitySamples - _readPos);
-                Array.Clear(_buffer, _readPos, first);
-                int second = safeDelta - first;
-                if (second > 0)
-                {
-                    Array.Clear(_buffer, 0, second);
-                }
-            }
-            else if (sampleDelta < 0)
+            // Zero out newly inserted delay region
+            int startIdx = (int)((r % _capacitySamples + _capacitySamples) % _capacitySamples);
+            int first = Math.Min(safeDelta, _capacitySamples - startIdx);
+            Array.Clear(_buffer, startIdx, first);
+            int second = safeDelta - first;
+            if (second > 0)
             {
-                // Decreasing delay: advance read pointer to drop backlog
-                int drop = Math.Min(_availableSamples, -sampleDelta);
-                _readPos = (_readPos + drop) % _capacitySamples;
-                _availableSamples -= drop;
+                Array.Clear(_buffer, 0, second);
             }
         }
+        else if (sampleDelta < 0)
+        {
+            // Decreasing delay: advance read pointer to drop backlog
+            long available = Volatile.Read(ref _writePos) - Volatile.Read(ref _readPos);
+            long drop = Math.Min(Math.Max(0, available), -sampleDelta);
+            long r = Volatile.Read(ref _readPos) + drop;
+            Volatile.Write(ref _readPos, r);
+        }
+    }
+
+    /// <summary>
+    /// Drops excess frames from the read position with crossfading (Consumer thread only).
+    /// </summary>
+    public void DropExcess(int framesToDrop, int crossfadeFrames = 240)
+    {
+        if (framesToDrop <= 0) return;
+        long w = Volatile.Read(ref _writePos);
+        long r = _readPos;
+        long avail = w - r;
+        int samplesToDrop = framesToDrop * _channels;
+
+        if (samplesToDrop >= avail)
+        {
+            Volatile.Write(ref _readPos, w);
+            return;
+        }
+
+        int xfadeSamples = Math.Min(crossfadeFrames * _channels, (int)(avail - samplesToDrop));
+        if (xfadeSamples > 0)
+        {
+            for (int i = 0; i < xfadeSamples; i++)
+            {
+                float t = (float)i / xfadeSamples;
+                int oldIdx = (int)(((r + i) % _capacitySamples + _capacitySamples) % _capacitySamples);
+                int newIdx = (int)(((r + samplesToDrop + i) % _capacitySamples + _capacitySamples) % _capacitySamples);
+                _buffer[newIdx] = (1.0f - t) * _buffer[oldIdx] + t * _buffer[newIdx];
+            }
+        }
+
+        Volatile.Write(ref _readPos, r + samplesToDrop);
+    }
+
+    /// <summary>
+    /// Inserts silence before the read position with crossfading (Consumer thread only).
+    /// </summary>
+    public void InsertSilence(int framesToInsert, int crossfadeFrames = 240)
+    {
+        if (framesToInsert <= 0) return;
+        int samplesToInsert = framesToInsert * _channels;
+        long r = _readPos - samplesToInsert;
+
+        int xfadeSamples = Math.Min(crossfadeFrames * _channels, samplesToInsert);
+        for (int i = 0; i < samplesToInsert; i++)
+        {
+            int idx = (int)(((r + i) % _capacitySamples + _capacitySamples) % _capacitySamples);
+            if (i < xfadeSamples)
+            {
+                float factor = 1.0f - ((float)i / xfadeSamples);
+                _buffer[idx] *= factor;
+            }
+            else
+            {
+                _buffer[idx] = 0.0f;
+            }
+        }
+
+        Volatile.Write(ref _readPos, r);
     }
 
     public void Clear()
     {
-        lock (_lock)
-        {
-            _readPos = 0;
-            _writePos = 0;
-            _availableSamples = 0;
-            Array.Clear(_buffer, 0, _capacitySamples);
-        }
+        long w = Volatile.Read(ref _writePos);
+        Volatile.Write(ref _readPos, w);
     }
 
-    public void ResetStats()
+    public void ResetCounters()
     {
-        lock (_lock)
-        {
-            UnderflowCount = 0;
-            OverflowCount = 0;
-        }
+        Interlocked.Exchange(ref _underflowEvents, 0);
+        Interlocked.Exchange(ref _underflowFrames, 0);
+        Interlocked.Exchange(ref _underflowSamples, 0);
+        Interlocked.Exchange(ref _overflowEvents, 0);
+        Interlocked.Exchange(ref _overflowFrames, 0);
+        Interlocked.Exchange(ref _overflowSamples, 0);
     }
+
+    public void ResetStats() => ResetCounters();
 }
