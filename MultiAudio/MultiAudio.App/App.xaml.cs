@@ -52,6 +52,20 @@ public partial class App : WpfApplication
                 Environment.Exit(0);
                 return;
             }
+
+            if (flag == "--rename-endpoints")
+            {
+                bool ok = EndpointRenamer.TryRenameEndpoints();
+                Environment.Exit(ok ? 0 : 1);
+                return;
+            }
+
+            if (flag == "--restore-endpoints")
+            {
+                bool ok = EndpointRenamer.TryRestoreEndpoints();
+                Environment.Exit(ok ? 0 : 1);
+                return;
+            }
         }
 
         // Single Instance Check: ensure only one GUI instance runs and wake it up
