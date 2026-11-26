@@ -65,21 +65,37 @@ public static class DriverSetup
         {
             Directory.CreateDirectory(tempDir);
 
-            // 1. Download VB-CABLE driver pack over HTTPS
+            // 0. Check for offline driver pack in app or working directory first
+            string? localZip = null;
             try
             {
-                using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-                using var response = httpClient.GetAsync(VbCableDownloadUrl).GetAwaiter().GetResult();
-                response.EnsureSuccessStatusCode();
-
-                using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                localZip = Directory.GetFiles(AppDomain.CurrentDomain.BaseDirectory, "VBCABLE_Driver_Pack*.zip").FirstOrDefault()
+                    ?? Directory.GetFiles(Environment.CurrentDirectory, "VBCABLE_Driver_Pack*.zip").FirstOrDefault();
             }
-            catch (Exception ex)
+            catch { }
+
+            if (!string.IsNullOrEmpty(localZip) && File.Exists(localZip))
             {
-                Debug.WriteLine($"[DriverSetup] Download failed: {ex.Message}");
-                OpenWebsiteFallback();
-                return DriverInstallResult.Failed;
+                File.Copy(localZip, zipPath, overwrite: true);
+            }
+            else
+            {
+                // 1. Download VB-CABLE driver pack over HTTPS
+                try
+                {
+                    using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+                    using var response = httpClient.GetAsync(VbCableDownloadUrl).GetAwaiter().GetResult();
+                    response.EnsureSuccessStatusCode();
+
+                    using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                    response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[DriverSetup] Download failed: {ex.Message}");
+                    OpenWebsiteFallback();
+                    return DriverInstallResult.Failed;
+                }
             }
 
             // 2. Validate zip archive contains VBCABLE_Setup_x64.exe

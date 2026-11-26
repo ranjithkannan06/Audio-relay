@@ -81,6 +81,13 @@ try {
     Write-Host "Published single-file binary to: $TargetExe" -ForegroundColor Green
     $fileItem = Get-Item $TargetExe
     Write-Host ("Binary size: {0:N2} MB" -f ($fileItem.Length / 1MB)) -ForegroundColor Green
+
+    # Detect offline driver pack if present in installer directory
+    $offlineDriver = Get-ChildItem -Path $ScriptDir -Filter "VBCABLE_Driver_Pack*.zip" | Select-Object -First 1
+    if ($offlineDriver) {
+        Copy-Item -Path $offlineDriver.FullName -Destination $DistDir -Force
+        Write-Host "Included offline driver pack in dist: $($offlineDriver.Name)" -ForegroundColor Green
+    }
 }
 finally {
     if (Test-Path $TempPublishDir) {

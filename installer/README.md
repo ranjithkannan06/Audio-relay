@@ -29,7 +29,13 @@ This directory contains the Inno Setup 6 installation package configuration and 
      - Exit code `0`: Successfully installed.
      - Exit code `2`: Installation failed (displays alert).
      - Exit code `3`: Installed, restart required (`NeedRestart()` flagged).
-5. **Safe Uninstaller**:
+5. **Windows Firewall Rule**:
+   - Automatically registers an inbound Windows Firewall allow rule for `MultiAudio.exe` scoped strictly to the Private profile on installation.
+   - Cleans up the firewall rule cleanly during uninstallation.
+6. **Offline Driver Pack & Authenticode Security**:
+   - Checks for local `VBCABLE_Driver_Pack*.zip` in the installer or app directory for offline setups before attempting HTTPS download.
+   - Authenticode signature on `VBCABLE_Setup_x64.exe` is verified before execution to ensure authenticity.
+7. **Safe Uninstaller**:
    - Gracefully closes any running `MultiAudio.exe`.
    - Executes `{app}\MultiAudio.exe --restore-default` to revert Windows default playback device before deleting files.
    - Removes application files, shortcuts, and startup registry entries (`HKLM` and `HKCU`).
