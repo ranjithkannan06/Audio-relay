@@ -55,6 +55,7 @@ public class DeviceItemViewModel : ViewModelBase
                     _currentDisplayLevel = 0;
                     OnPropertyChanged(nameof(LevelWidthPercent));
                 }
+                SaveDeviceSettings();
             }
         }
     }
@@ -70,6 +71,8 @@ public class DeviceItemViewModel : ViewModelBase
                 _engine.SetDeviceVolume(Id, clamped);
                 OnPropertyChanged(nameof(VolumePercent));
                 OnPropertyChanged(nameof(VolumePercentText));
+                OnPropertyChanged(nameof(EffectiveLevelText));
+                SaveDeviceSettings();
             }
         }
     }
@@ -82,6 +85,11 @@ public class DeviceItemViewModel : ViewModelBase
 
     public string VolumePercentText => $"{VolumePercent:0}%";
 
+    public float EffectiveLevelLinear => (_muted || _engine.MasterMuted) ? 0.0f : (_volume * _engine.MasterVolume);
+    public int EffectiveLevelPercent => (int)Math.Round(EffectiveLevelLinear * 100);
+    public string EffectiveLevelDb => EffectiveLevelLinear <= 0.0001f ? "-∞ dB" : $"{20.0 * Math.Log10(EffectiveLevelLinear):F1} dB";
+    public string EffectiveLevelText => $"Effective: {EffectiveLevelPercent}% ({EffectiveLevelDb})";
+
     public bool Muted
     {
         get => _muted;
@@ -91,6 +99,8 @@ public class DeviceItemViewModel : ViewModelBase
             {
                 _engine.SetDeviceMuted(Id, value);
                 OnPropertyChanged(nameof(MuteIcon));
+                OnPropertyChanged(nameof(EffectiveLevelText));
+                SaveDeviceSettings();
             }
         }
     }
@@ -107,8 +117,26 @@ public class DeviceItemViewModel : ViewModelBase
             {
                 _engine.SetDeviceDelay(Id, clamped);
                 OnPropertyChanged(nameof(DelayText));
+                SaveDeviceSettings();
             }
         }
+    }
+
+    private void SaveDeviceSettings()
+    {
+        try
+        {
+            var storage = DeviceSettingsStorage.Load();
+            storage.Devices[Id] = new SavedDeviceSettings
+            {
+                Enabled = _enabled,
+                Volume = _volume,
+                Muted = _muted,
+                DelayMs = _delayMs
+            };
+            storage.Save();
+        }
+        catch { }
     }
 
     public string DelayText
@@ -162,6 +190,8 @@ public class DeviceItemViewModel : ViewModelBase
         DeviceStreamingState.Gated => "Gated",
         DeviceStreamingState.Resetting => "Resetting",
         DeviceStreamingState.Starved => "Starved",
+        DeviceStreamingState.Stalled => "Stalled",
+        DeviceStreamingState.Disconnected => "Disconnected",
         DeviceStreamingState.Error => "Error",
         _ => State.ToString()
     };
@@ -174,6 +204,8 @@ public class DeviceItemViewModel : ViewModelBase
         DeviceStreamingState.Gated => new SolidColorBrush(Color.FromRgb(161, 161, 170)), // #a1a1aa (gray)
         DeviceStreamingState.Resetting => new SolidColorBrush(Color.FromRgb(245, 158, 11)), // #f59e0b (amber)
         DeviceStreamingState.Starved => new SolidColorBrush(Color.FromRgb(239, 68, 68)),    // #ef4444 (red)
+        DeviceStreamingState.Stalled => new SolidColorBrush(Color.FromRgb(245, 158, 11)),    // #f59e0b (amber)
+        DeviceStreamingState.Disconnected => new SolidColorBrush(Color.FromRgb(161, 161, 170)), // #a1a1aa (gray)
         DeviceStreamingState.Error => new SolidColorBrush(Color.FromRgb(239, 68, 68)),    // #ef4444 (red)
         _ => Brushes.Gray
     };
@@ -186,6 +218,8 @@ public class DeviceItemViewModel : ViewModelBase
         DeviceStreamingState.Gated => new SolidColorBrush(Color.FromArgb(40, 161, 161, 170)),
         DeviceStreamingState.Resetting => new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)),
         DeviceStreamingState.Starved => new SolidColorBrush(Color.FromArgb(40, 239, 68, 68)),
+        DeviceStreamingState.Stalled => new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)),
+        DeviceStreamingState.Disconnected => new SolidColorBrush(Color.FromArgb(40, 161, 161, 170)),
         DeviceStreamingState.Error => new SolidColorBrush(Color.FromArgb(40, 239, 68, 68)),
         _ => Brushes.Transparent
     };
@@ -195,6 +229,14 @@ public class DeviceItemViewModel : ViewModelBase
         OnPropertyChanged(nameof(StateText));
         OnPropertyChanged(nameof(StateBrush));
         OnPropertyChanged(nameof(StateBackground));
+    }
+
+    public void UpdateEffectiveLevel()
+    {
+        OnPropertyChanged(nameof(EffectiveLevelLinear));
+        OnPropertyChanged(nameof(EffectiveLevelPercent));
+        OnPropertyChanged(nameof(EffectiveLevelDb));
+        OnPropertyChanged(nameof(EffectiveLevelText));
     }
 
     public string? LastError
