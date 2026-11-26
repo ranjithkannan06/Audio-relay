@@ -21,6 +21,18 @@ public class Program
             return;
         }
 
+        if (args.Length > 0 && args[0] == "--diagnose-volume")
+        {
+            VolumeDiagnoser.Run();
+            return;
+        }
+
+        if (args.Length > 0 && args[0] == "--profile-memory")
+        {
+            MemoryProfiler.Run();
+            return;
+        }
+
         Console.WriteLine("=== MultiAudio.Bench Phase 0 Diagnostic Suite ===");
 
         // 1. Audit static code facts (locks, allocations, thread priority, MMCSS)
