@@ -23,7 +23,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
         FadingOut
     }
 
-    private readonly MMDevice _device;
+    private MMDevice _device;
     private readonly IMasterGainProvider _masterGain;
     private readonly Action<string, DeviceStreamingState, string?>? _stateChangedCallback;
     private readonly Action<string, float, float>? _levelsUpdatedCallback;
@@ -79,6 +79,14 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
 
         bool isBt = IsBluetoothDevice(device.FriendlyName);
 
+        float safeInitialVol = 0.30f;
+        try
+        {
+            float winVol = device.AudioEndpointVolume.MasterVolumeLevelScalar;
+            safeInitialVol = Math.Clamp(winVol, 0.10f, 0.50f);
+        }
+        catch { }
+
         Info = new DeviceOutputInfo
         {
             Id = device.ID,
@@ -87,7 +95,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             Channels = _mixFormat.Channels,
             BitsPerSample = _mixFormat.BitsPerSample,
             Enabled = true,
-            Volume = 1.0f,
+            Volume = safeInitialVol,
             Muted = false,
             DelayMs = 0.0,
             State = DeviceStreamingState.Gated,
@@ -107,7 +115,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
         _resampler.SetRates(48000.0, Info.SampleRate);
 
         _driftCompensator = new DriftCompensator(alpha: 0.005);
-        _fadeLen = Math.Max(64, (int)Math.Round(0.015 * Info.SampleRate));
+        _fadeLen = Math.Max(64, (int)Math.Round(0.400 * Info.SampleRate)); // 400ms smooth fade-in
 
         WarmUpDsp();
         InitializeStream(profile);
@@ -164,7 +172,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
                 Info.BitsPerSample = _mixFormat.BitsPerSample;
 
                 _resampler.SetRates(48000.0, Info.SampleRate);
-                _fadeLen = Math.Max(64, (int)Math.Round(0.015 * Info.SampleRate));
+                _fadeLen = Math.Max(64, (int)Math.Round(0.400 * Info.SampleRate)); // 400ms fade-in
 
                 int latencyMs = GetLatencyMsForProfile(profile);
                 Info.DriverLatencyMs = latencyMs;
@@ -214,7 +222,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
 
     public void PushAudio(float[] floatSamples, int count)
     {
-        if (_isDisposed || !_isRoutingActive || !Info.Enabled || Info.State == DeviceStreamingState.Stalled) return;
+        if (_isDisposed || !_isRoutingActive || !Info.Enabled || Info.State == DeviceStreamingState.Stalled || Info.State == DeviceStreamingState.Disconnected) return;
         _ringBuffer.Write(floatSamples, 0, count);
     }
 
@@ -511,8 +519,8 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
                 }
 
                 float finalFactor = frameGain * gateMultiplier;
-                float left = _scratchResampled[f * 2] * finalFactor;
-                float right = _scratchResampled[f * 2 + 1] * finalFactor;
+                float left = SoftLimit(_scratchResampled[f * 2] * finalFactor);
+                float right = SoftLimit(_scratchResampled[f * 2 + 1] * finalFactor);
 
                 if (channels == 2)
                 {
@@ -646,6 +654,52 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             if (stallMs > 500.0 && Info.State != DeviceStreamingState.Stalled)
             {
                 SetStreamingState(DeviceStreamingState.Stalled, "Stalled (endpoint inactive)");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Soft limiter at -1 dBFS (0.89125 linear). Uses smooth tanh saturation above threshold
+    /// to avoid clipping while preserving dynamic range.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static float SoftLimit(float sample)
+    {
+        const float threshold = 0.89125f; // -1 dBFS
+        float abs = Math.Abs(sample);
+        if (abs <= threshold) return sample;
+        float excess = abs - threshold;
+        float compressed = threshold + (1.0f - threshold) * (float)Math.Tanh(excess / (1.0f - threshold));
+        return Math.Sign(sample) * Math.Min(compressed, 0.999f);
+    }
+
+    public void MarkDisconnected()
+    {
+        lock (_controlLock)
+        {
+            SetStreamingState(DeviceStreamingState.Disconnected, "Endpoint disconnected");
+            try
+            {
+                _wasapiOut?.Stop();
+                _wasapiOut?.Dispose();
+            }
+            catch { }
+            _wasapiOut = null;
+            _ringBuffer.Clear();
+        }
+    }
+
+    public void Reconnect(MMDevice device, BufferProfile profile)
+    {
+        lock (_controlLock)
+        {
+            _device = device;
+            InitializeStream(profile);
+            if (Info.Enabled)
+            {
+                _fadePos = 0;
+                _fadeMode = FadeMode.FadingIn;
+                SetStreamingState(DeviceStreamingState.Playing, null);
             }
         }
     }
