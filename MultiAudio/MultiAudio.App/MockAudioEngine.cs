@@ -21,6 +21,9 @@ public class MockAudioEngine : IAudioEngine
     public bool IsCableInputDefault { get; set; } = true;
     public bool IsCableDevicesFound { get; set; } = true;
     public bool IsRoutingActive { get; set; } = true;
+    public bool AutoAddNewDevices { get; set; } = true;
+    public bool KeepMultiCasterAsDefault { get; set; } = true;
+    public string? ManualOverrideNotice { get; set; }
 
     public float MasterVolume
     {

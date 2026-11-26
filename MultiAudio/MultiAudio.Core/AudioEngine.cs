@@ -39,6 +39,16 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
     public bool IsCableDevicesFound { get; private set; }
     public bool IsRoutingActive => _isStarted && IsCableDevicesFound && IsCableInputDefault;
 
+    public bool AutoAddNewDevices { get; set; } = true;
+    public bool KeepMultiCasterAsDefault { get; set; } = true;
+    public string? ManualOverrideNotice { get; private set; }
+    public Action? RequestAssertDefaultDevice { get; set; }
+
+    private readonly List<DateTime> _manualSwitchTimes = new();
+    private System.Threading.Timer? _reassertTimer;
+    private MMDevice? _cableInputRenderDevice;
+    private AudioEndpointVolumeNotificationDelegate? _cableInputVolumeHandler;
+
     public float MasterVolume
     {
         get => _masterVolume;
@@ -133,6 +143,22 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         {
             var defaultRender = _deviceEnumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             IsCableInputDefault = defaultRender != null && AudioFiltering.IsCableInput(defaultRender.FriendlyName);
+
+            // Hook CABLE Input volume callback
+            if (_cableInputRenderDevice == null)
+            {
+                var endpoints = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+                _cableInputRenderDevice = endpoints.FirstOrDefault(d => AudioFiltering.IsCableInput(d.FriendlyName));
+                if (_cableInputRenderDevice != null)
+                {
+                    _cableInputVolumeHandler = (data) =>
+                    {
+                        _masterVolume = data.MasterVolume;
+                        _masterMuted = data.Muted;
+                    };
+                    _cableInputRenderDevice.AudioEndpointVolume.OnVolumeNotification += _cableInputVolumeHandler;
+                }
+            }
         }
         catch
         {
@@ -148,6 +174,33 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         if (changed)
         {
             DefaultDeviceChanged?.Invoke(isCableInput);
+
+            if (!isCableInput)
+            {
+                var now = DateTime.UtcNow;
+                _manualSwitchTimes.RemoveAll(t => (now - t).TotalSeconds > 10.0);
+                _manualSwitchTimes.Add(now);
+
+                if (_manualSwitchTimes.Count >= 2)
+                {
+                    ManualOverrideNotice = "MultiCaster default re-assertion paused (2 manual switches within 10s detected).";
+                }
+                else if (KeepMultiCasterAsDefault)
+                {
+                    _reassertTimer?.Dispose();
+                    _reassertTimer = new System.Threading.Timer(_ =>
+                    {
+                        if (KeepMultiCasterAsDefault && !IsCableInputDefault)
+                        {
+                            RequestAssertDefaultDevice?.Invoke();
+                        }
+                    }, null, 1000, Timeout.Infinite);
+                }
+            }
+            else
+            {
+                ManualOverrideNotice = null;
+            }
 
             // If default changed away from CABLE Input, smoothly gate all outputs
             // If default changed to CABLE Input, restore enabled outputs
@@ -365,7 +418,14 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
                 activeIds.Add(id);
 
-                if (!_pipelines.ContainsKey(id))
+                if (_pipelines.TryGetValue(id, out var existingPipeline))
+                {
+                    if (existingPipeline.Info.State == DeviceStreamingState.Disconnected)
+                    {
+                        existingPipeline.Reconnect(device, _profile);
+                    }
+                }
+                else
                 {
                     try
                     {
@@ -376,19 +436,25 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                             stateChangedCallback: (dId, state, err) => DeviceStateChanged?.Invoke(dId, state, err),
                             levelsUpdatedCallback: (dId, peak, rms) => DeviceLevelsUpdated?.Invoke(dId, peak, rms)
                         );
+                        if (!AutoAddNewDevices)
+                        {
+                            pipeline.SetEnabled(false);
+                        }
                         _pipelines[id] = pipeline;
                     }
                     catch { }
                 }
             }
 
-            // Remove pipelines for devices that are no longer active
-            var removedIds = _pipelines.Keys.Where(k => !activeIds.Contains(k)).ToList();
-            foreach (var id in removedIds)
+            // Mark disconnected for devices that are no longer active
+            foreach (var id in _pipelines.Keys)
             {
-                if (_pipelines.TryRemove(id, out var pipeline))
+                if (!activeIds.Contains(id))
                 {
-                    pipeline.Dispose();
+                    if (_pipelines.TryGetValue(id, out var pipeline) && pipeline.Info.State != DeviceStreamingState.Disconnected)
+                    {
+                        pipeline.MarkDisconnected();
+                    }
                 }
             }
 
@@ -503,6 +569,18 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         {
             if (_isDisposed) return;
             _isDisposed = true;
+
+            _reassertTimer?.Dispose();
+            _reassertTimer = null;
+
+            if (_cableInputRenderDevice != null && _cableInputVolumeHandler != null)
+            {
+                try
+                {
+                    _cableInputRenderDevice.AudioEndpointVolume.OnVolumeNotification -= _cableInputVolumeHandler;
+                }
+                catch { }
+            }
 
             Stop();
 

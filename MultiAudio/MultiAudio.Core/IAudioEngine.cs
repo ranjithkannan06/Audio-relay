@@ -10,7 +10,8 @@ public enum DeviceStreamingState
     Resetting,
     Error,
     Starved,
-    Stalled
+    Stalled,
+    Disconnected
 }
 
 public enum BufferProfile
@@ -81,6 +82,9 @@ public interface IAudioEngine : IDisposable
     float MasterVolume { get; set; }
     bool MasterMuted { get; set; }
     BufferProfile Profile { get; set; }
+    bool AutoAddNewDevices { get; set; }
+    bool KeepMultiCasterAsDefault { get; set; }
+    string? ManualOverrideNotice { get; }
 
     IReadOnlyList<DeviceOutputInfo> GetDevices();
     void SetDeviceEnabled(string deviceId, bool enabled);
