@@ -286,13 +286,18 @@
                                                         Value="{Binding VolumePercent}" 
                                                         VerticalAlignment="Center"/>
 
-                                                <TextBlock Grid.Column="2" 
-                                                           Text="{Binding VolumePercentText}" 
-                                                           Foreground="#f4f4f5" 
-                                                           FontSize="13" 
-                                                           FontWeight="Medium" 
-                                                           HorizontalAlignment="Right" 
-                                                           VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding VolumePercentText}" 
+                                                               Foreground="#f4f4f5" 
+                                                               FontSize="13" 
+                                                               FontWeight="Medium" 
+                                                               HorizontalAlignment="Right"/>
+                                                    <TextBlock Text="{Binding EffectiveLevelText}" 
+                                                               Foreground="#a1a1aa" 
+                                                               FontSize="10" 
+                                                               HorizontalAlignment="Right"
+                                                               Margin="0,1,0,0"/>
+                                                </StackPanel>
                                             </Grid>
 
                                             <!-- Live horizontal Level Meter -->
@@ -677,6 +682,40 @@
                                         </StackPanel>
                                         <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding RestorePreviousOutputOnExit}" VerticalAlignment="Center"/>
                                     </Grid>
+
+                                    <Border Height="1" Background="{StaticResource BorderDark}" Margin="0,12,0,12"/>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Auto-add new devices" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock Text="Automatically enable and route audio to newly connected devices." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding AutoAddNewDevices}" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{StaticResource BorderDark}" Margin="0,12,0,12"/>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Keep MultiCaster as default" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock Text="Re-assert MultiCaster as default Windows output if moved away." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding KeepMultiCasterAsDefault}" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <!-- Manual switch override notice banner -->
+                                    <Border Background="#451a03" BorderBrush="#d97706" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,12,0,0"
+                                            Visibility="{Binding HasManualOverrideNotice, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding ManualOverrideNotice}" FontSize="12" Foreground="#fef3c7" TextWrapping="Wrap"/>
+                                    </Border>
                                 </StackPanel>
                             </Border>
 

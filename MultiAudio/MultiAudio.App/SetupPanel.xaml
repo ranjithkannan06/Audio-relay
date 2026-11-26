@@ -234,6 +234,13 @@
                 <!-- One-Click Buttons & Actions -->
                 <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
                     <Button Style="{StaticResource PanelButtonStyle}" 
+                            Command="{Binding RenameCableToMultiCasterCommand}" 
+                            Click="OnRenameCableClick"
+                            Content="Rename to MultiCaster" 
+                            ToolTip="Rename CABLE Input to MultiCaster in Windows Quick Settings"
+                            Margin="0,0,6,6"/>
+
+                    <Button Style="{StaticResource PanelButtonStyle}" 
                             Command="{Binding MakeCableInputDefaultCommand}" 
                             Click="OnMakeDefaultClick"
                             Content="Make MultiAudio Default" 

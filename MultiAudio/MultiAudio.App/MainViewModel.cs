@@ -95,6 +95,13 @@ public class MainViewModel : ViewModelBase
                 _engine.MasterVolume = clamped;
                 OnPropertyChanged(nameof(MasterVolumePercent));
                 OnPropertyChanged(nameof(MasterVolumePercentText));
+                try
+                {
+                    var storage = DeviceSettingsStorage.Load();
+                    storage.MasterVolume = clamped;
+                    storage.Save();
+                }
+                catch { }
             }
         }
     }
@@ -230,6 +237,41 @@ public class MainViewModel : ViewModelBase
         set => SetProperty(ref _checkSignalReceived, value);
     }
 
+    public bool AutoAddNewDevices
+    {
+        get => _engine.AutoAddNewDevices;
+        set
+        {
+            if (_engine.AutoAddNewDevices != value)
+            {
+                _engine.AutoAddNewDevices = value;
+                OnPropertyChanged(nameof(AutoAddNewDevices));
+                var storage = DeviceSettingsStorage.Load();
+                storage.AutoAddNewDevices = value;
+                storage.Save();
+            }
+        }
+    }
+
+    public bool KeepMultiCasterAsDefault
+    {
+        get => _engine.KeepMultiCasterAsDefault;
+        set
+        {
+            if (_engine.KeepMultiCasterAsDefault != value)
+            {
+                _engine.KeepMultiCasterAsDefault = value;
+                OnPropertyChanged(nameof(KeepMultiCasterAsDefault));
+                var storage = DeviceSettingsStorage.Load();
+                storage.KeepMultiCasterAsDefault = value;
+                storage.Save();
+            }
+        }
+    }
+
+    public string? ManualOverrideNotice => _engine.ManualOverrideNotice;
+    public bool HasManualOverrideNotice => !string.IsNullOrEmpty(_engine.ManualOverrideNotice);
+
     public ICommand ToggleSettingsCommand { get; }
     public ICommand CloseSettingsCommand { get; }
     public ICommand ToggleMasterMuteCommand { get; }
@@ -241,10 +283,19 @@ public class MainViewModel : ViewModelBase
     public ICommand MakeCableInputDefaultCommand { get; }
     public ICommand RestorePreviousDefaultCommand { get; }
     public ICommand InstallDriverCommand { get; }
+    public ICommand RenameCableToMultiCasterCommand { get; }
 
     public MainViewModel(IAudioEngine engine)
     {
         _engine = engine;
+        var storage = DeviceSettingsStorage.Load();
+        if (storage.MasterVolume.HasValue)
+        {
+            _engine.MasterVolume = storage.MasterVolume.Value;
+        }
+        _engine.AutoAddNewDevices = storage.AutoAddNewDevices;
+        _engine.KeepMultiCasterAsDefault = storage.KeepMultiCasterAsDefault;
+
         _masterVolume = _engine.MasterVolume;
         _masterMuted = _engine.MasterMuted;
         _isCableInputDefault = _engine.IsCableInputDefault;
@@ -261,6 +312,15 @@ public class MainViewModel : ViewModelBase
         MakeCableInputDefaultCommand = new RelayCommand(MakeCableInputDefault);
         RestorePreviousDefaultCommand = new RelayCommand(RestorePreviousDefault);
         InstallDriverCommand = new RelayCommand(InstallDriver);
+        RenameCableToMultiCasterCommand = new RelayCommand(() => EndpointRenamer.RenameEndpointsElevated());
+
+        if (_engine is AudioEngine audioEngine)
+        {
+            audioEngine.RequestAssertDefaultDevice = () =>
+            {
+                WpfApplication.Current?.Dispatcher.InvokeAsync(MakeCableInputDefault);
+            };
+        }
 
         // Bind engine events
         _engine.DefaultDeviceChanged += OnDefaultDeviceChanged;
@@ -284,6 +344,27 @@ public class MainViewModel : ViewModelBase
         _uiThrottleTimer.Start();
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr proc, int min, int max);
+
+    public void SetWindowVisibility(bool isVisible)
+    {
+        if (isVisible)
+        {
+            if (!_uiThrottleTimer.IsEnabled) _uiThrottleTimer.Start();
+        }
+        else
+        {
+            _uiThrottleTimer.Stop();
+            try
+            {
+                GC.Collect(1, GCCollectionMode.Optimized);
+                SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, -1, -1);
+            }
+            catch { }
+        }
+    }
+
     private void OnThrottleTick(object? sender, EventArgs e)
     {
         // Flush level meters on UI thread ~10 times per second
@@ -296,9 +377,21 @@ public class MainViewModel : ViewModelBase
     private void LoadDevices()
     {
         Devices.Clear();
+        var storage = DeviceSettingsStorage.Load();
         var list = _engine.GetDevices();
         foreach (var item in list)
         {
+            if (storage.Devices.TryGetValue(item.Id, out var saved))
+            {
+                item.Enabled = saved.Enabled;
+                item.Volume = saved.Volume;
+                item.Muted = saved.Muted;
+                item.DelayMs = saved.DelayMs;
+                _engine.SetDeviceVolume(item.Id, saved.Volume);
+                _engine.SetDeviceMuted(item.Id, saved.Muted);
+                _engine.SetDeviceDelay(item.Id, saved.DelayMs);
+                _engine.SetDeviceEnabled(item.Id, saved.Enabled);
+            }
             Devices.Add(new DeviceItemViewModel(item, _engine));
         }
     }

@@ -57,4 +57,9 @@ public partial class SetupPanel : UserControl
             await Task.Run(() => DriverSetup.InstallDriver());
         }
     }
+
+    private void OnRenameCableClick(object sender, RoutedEventArgs e)
+    {
+        EndpointRenamer.RenameEndpointsElevated();
+    }
 }

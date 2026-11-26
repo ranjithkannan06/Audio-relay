@@ -13,6 +13,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = _viewModel;
+        IsVisibleChanged += (s, e) => _viewModel?.SetWindowVisibility(IsVisible);
 
         try
         {
