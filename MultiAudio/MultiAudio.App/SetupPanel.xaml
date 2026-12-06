@@ -203,8 +203,8 @@
                         Margin="0,2,0,8"
                         Visibility="{Binding IsDriverMissing, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
-                        <TextBlock Text="VB-CABLE Driver Not Installed" FontWeight="SemiBold" FontSize="12" Foreground="#f87171" Margin="0,0,0,4"/>
-                        <TextBlock Text="MultiAudio requires the VB-CABLE virtual driver to intercept system audio. Click below to download and install the official driver." 
+                        <TextBlock Text="MultiCaster Virtual Audio Driver Required" FontWeight="SemiBold" FontSize="12" Foreground="#f87171" Margin="0,0,0,4"/>
+                        <TextBlock Text="The high-performance virtual audio driver is bundled directly inside MultiAudio. Click below to install and configure it automatically in 1-click — no separate downloads needed." 
                                    FontSize="11" Foreground="#fca5a5" TextWrapping="Wrap" LineHeight="15" Margin="0,0,0,8"/>
                         <Button Style="{StaticResource PanelButtonStyle}" 
                                 Command="{Binding InstallDriverCommand}" 
@@ -215,18 +215,18 @@
                                 HorizontalAlignment="Left"
                                 Padding="12,5">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="📥 " FontSize="12"/>
-                                <TextBlock Text="Install VB-CABLE Driver" FontWeight="SemiBold"/>
+                                <TextBlock Text="⚡ " FontSize="12"/>
+                                <TextBlock Text="Complete Driver Setup (1-Click)" FontWeight="SemiBold"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
                 </Border>
 
-                <!-- Explanatory Text / Rename Instructions -->
+                <!-- Explanatory Text / Clean Setup Note -->
                 <Border Background="#18181b" BorderBrush="#2e2e33" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,2,0,8">
                     <StackPanel>
-                        <TextBlock Text="💡 Instructions: Clean Setup Tip" FontWeight="SemiBold" FontSize="11" Foreground="#38bdf8" Margin="0,0,0,3"/>
-                        <TextBlock Text="To make output selection clean, open Windows Sound Settings, click 'CABLE Input', select Properties, and rename it to 'MultiAudio'. MultiAudio never makes silent Windows settings changes." 
+                        <TextBlock Text="💡 All-in-One Audio Pipeline" FontWeight="SemiBold" FontSize="11" Foreground="#38bdf8" Margin="0,0,0,3"/>
+                        <TextBlock Text="MultiAudio captures your PC audio and duplicates it in sync across all your speakers and headphones. The virtual driver is bundled offline, self-contained, and automatically renamed to MultiCaster." 
                                    FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" LineHeight="15"/>
                     </StackPanel>
                 </Border>

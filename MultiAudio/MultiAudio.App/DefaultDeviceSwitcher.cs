@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using MultiAudio.Core;
 using NAudio.CoreAudioApi;
 
 namespace MultiAudio.App;
@@ -109,11 +110,10 @@ public static class DefaultDeviceSwitcher
             // 1. Save current default render endpoint ID to registry BEFORE switching
             try
             {
-                var currentDefault = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                using var currentDefault = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
                 if (currentDefault != null)
                 {
-                    bool isAlreadyCable = currentDefault.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
-                                          currentDefault.FriendlyName.Contains("MultiAudio", StringComparison.OrdinalIgnoreCase);
+                    bool isAlreadyCable = AudioFiltering.IsCableInput(currentDefault.FriendlyName);
 
                     if (!isAlreadyCable)
                     {
@@ -126,11 +126,9 @@ public static class DefaultDeviceSwitcher
                 Debug.WriteLine($"[DefaultDeviceSwitcher] Failed saving current default device: {ex.Message}");
             }
 
-            // 2. Find MMDevice for "CABLE Input"
+            // 2. Find MMDevice for "CABLE Input" / "MultiCaster"
             var renderDevices = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
-            var cableDevice = renderDevices.FirstOrDefault(d =>
-                d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
-                d.FriendlyName.Contains("MultiAudio", StringComparison.OrdinalIgnoreCase));
+            var cableDevice = renderDevices.FirstOrDefault(d => AudioFiltering.IsCableInput(d.FriendlyName));
 
             if (cableDevice == null)
             {

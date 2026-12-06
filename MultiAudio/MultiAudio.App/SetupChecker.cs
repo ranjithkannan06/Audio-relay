@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using MultiAudio.Core;
 using NAudio.CoreAudioApi;
 
 namespace MultiAudio.App;
@@ -27,41 +28,36 @@ public static class SetupChecker
         {
             using var enumerator = new MMDeviceEnumerator();
 
-            // 1. Check CABLE Input (Render / Playback)
+            // 1. Check virtual render endpoint (CABLE Input / MultiCaster / MultiAudio)
             try
             {
                 var renderDevices = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
-                status.CableInputPresent = renderDevices.Any(d =>
-                    d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
-                    d.FriendlyName.Contains("MultiAudio", StringComparison.OrdinalIgnoreCase));
+                status.CableInputPresent = renderDevices.Any(d => AudioFiltering.IsCableInput(d.FriendlyName));
             }
             catch
             {
                 status.CableInputPresent = false;
             }
 
-            // 2. Check CABLE Output (Capture / Recording)
+            // 2. Check virtual capture endpoint (CABLE Output / MultiCaster Output)
             try
             {
                 var captureDevices = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
-                status.CableOutputPresent = captureDevices.Any(d =>
-                    d.FriendlyName.Contains("CABLE Output", StringComparison.OrdinalIgnoreCase) ||
-                    d.FriendlyName.Contains("MultiAudio", StringComparison.OrdinalIgnoreCase));
+                status.CableOutputPresent = captureDevices.Any(d => AudioFiltering.IsCableOutput(d.FriendlyName));
             }
             catch
             {
                 status.CableOutputPresent = false;
             }
 
-            // 3. Check if CABLE Input is Windows Default Output
+            // 3. Check if virtual render endpoint is Windows Default Output
             try
             {
-                var defaultEndpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                using var defaultEndpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
                 if (defaultEndpoint != null)
                 {
                     status.DefaultDeviceName = defaultEndpoint.FriendlyName;
-                    status.CableInputIsDefault = defaultEndpoint.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
-                                                 defaultEndpoint.FriendlyName.Contains("MultiAudio", StringComparison.OrdinalIgnoreCase);
+                    status.CableInputIsDefault = AudioFiltering.IsCableInput(defaultEndpoint.FriendlyName);
                 }
             }
             catch

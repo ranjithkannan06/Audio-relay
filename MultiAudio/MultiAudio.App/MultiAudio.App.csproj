@@ -20,10 +20,12 @@
     <PublishReadyToRun>true</PublishReadyToRun>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <NoWarn>WFAC010</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="app.ico" />
+    <EmbeddedResource Include="Resources\VBCABLE_Driver_Pack.zip" />
   </ItemGroup>
 
 </Project>

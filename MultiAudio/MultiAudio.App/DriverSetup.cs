@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
+using MultiAudio.Core;
 using NAudio.CoreAudioApi;
 
 namespace MultiAudio.App;
@@ -23,8 +24,7 @@ public static class DriverSetup
     public const string VbCableWebsiteUrl = "https://vb-audio.com/Cable/";
 
     /// <summary>
-    /// Detects whether CABLE Input (Render) and CABLE Output (Capture) endpoints exist
-    /// in MMDeviceEnumerator and are in Active state.
+    /// Detects whether virtual render (CABLE Input / MultiCaster) and capture (CABLE Output / MultiCaster Output) endpoints exist.
     /// </summary>
     public static bool CheckDriver()
     {
@@ -33,14 +33,10 @@ public static class DriverSetup
             using var enumerator = new MMDeviceEnumerator();
 
             var renderDevices = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
-            bool cableInputPresent = renderDevices.Any(d =>
-                d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase) ||
-                d.FriendlyName.Contains("MultiAudio", StringComparison.OrdinalIgnoreCase));
+            bool cableInputPresent = renderDevices.Any(d => AudioFiltering.IsCableInput(d.FriendlyName));
 
             var captureDevices = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
-            bool cableOutputPresent = captureDevices.Any(d =>
-                d.FriendlyName.Contains("CABLE Output", StringComparison.OrdinalIgnoreCase) ||
-                d.FriendlyName.Contains("MultiAudio", StringComparison.OrdinalIgnoreCase));
+            bool cableOutputPresent = captureDevices.Any(d => AudioFiltering.IsCableOutput(d.FriendlyName));
 
             return cableInputPresent && cableOutputPresent;
         }
@@ -52,70 +48,101 @@ public static class DriverSetup
     }
 
     /// <summary>
-    /// Downloads VB-CABLE driver pack, validates Authenticode signature,
-    /// extracts, and launches the elevated installer with a visible UI.
+    /// Extracts bundled offline driver pack (or downloads as fallback), validates Authenticode signature,
+    /// extracts, and launches the elevated installer.
     /// </summary>
     public static DriverInstallResult InstallDriver()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "MultiAudioDriverSetup");
-        string zipPath = Path.Combine(tempDir, "VBCABLE_Driver_Pack43.zip");
-        string setupExePath = Path.Combine(tempDir, "VBCABLE_Setup_x64.exe");
+        string zipPath = Path.Combine(tempDir, "VBCABLE_Driver_Pack.zip");
+        string setupExeName = Environment.Is64BitOperatingSystem ? "VBCABLE_Setup_x64.exe" : "VBCABLE_Setup.exe";
+        string setupExePath = Path.Combine(tempDir, setupExeName);
 
         try
         {
+            if (Directory.Exists(tempDir))
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
             Directory.CreateDirectory(tempDir);
 
-            // 0. Check for offline driver pack in app or working directory first
-            string? localZip = null;
+            // 0. Extract embedded offline driver pack from assembly resources
+            bool extractedFromResource = false;
             try
             {
-                localZip = Directory.GetFiles(AppDomain.CurrentDomain.BaseDirectory, "VBCABLE_Driver_Pack*.zip").FirstOrDefault()
-                    ?? Directory.GetFiles(Environment.CurrentDirectory, "VBCABLE_Driver_Pack*.zip").FirstOrDefault();
+                var assembly = typeof(DriverSetup).Assembly;
+                string[] resNames = assembly.GetManifestResourceNames();
+                string? targetRes = resNames.FirstOrDefault(n =>
+                    n.EndsWith("VBCABLE_Driver_Pack.zip", StringComparison.OrdinalIgnoreCase) ||
+                    n.Contains("VBCABLE", StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(targetRes))
+                {
+                    using var resStream = assembly.GetManifestResourceStream(targetRes);
+                    if (resStream != null)
+                    {
+                        using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                        resStream.CopyTo(fs);
+                        extractedFromResource = true;
+                    }
+                }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[DriverSetup] Failed to extract embedded driver resource: {ex.Message}");
+            }
 
-            if (!string.IsNullOrEmpty(localZip) && File.Exists(localZip))
+            if (!extractedFromResource)
             {
-                File.Copy(localZip, zipPath, overwrite: true);
-            }
-            else
-            {
-                // 1. Download VB-CABLE driver pack over HTTPS
+                // Fall back to local file on disk
+                string? localZip = null;
                 try
                 {
-                    using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-                    using var response = httpClient.GetAsync(VbCableDownloadUrl).GetAwaiter().GetResult();
-                    response.EnsureSuccessStatusCode();
-
-                    using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                    response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                    localZip = Directory.GetFiles(AppDomain.CurrentDomain.BaseDirectory, "VBCABLE_Driver_Pack*.zip").FirstOrDefault()
+                        ?? Directory.GetFiles(Environment.CurrentDirectory, "VBCABLE_Driver_Pack*.zip").FirstOrDefault();
                 }
-                catch (Exception ex)
+                catch { }
+
+                if (!string.IsNullOrEmpty(localZip) && File.Exists(localZip))
                 {
-                    Debug.WriteLine($"[DriverSetup] Download failed: {ex.Message}");
-                    OpenWebsiteFallback();
-                    return DriverInstallResult.Failed;
+                    File.Copy(localZip, zipPath, overwrite: true);
+                }
+                else
+                {
+                    // Fall back to HTTPS download only if completely missing locally
+                    try
+                    {
+                        using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+                        using var response = httpClient.GetAsync(VbCableDownloadUrl).GetAwaiter().GetResult();
+                        response.EnsureSuccessStatusCode();
+
+                        using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                        response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[DriverSetup] Download failed: {ex.Message}");
+                        OpenWebsiteFallback();
+                        return DriverInstallResult.Failed;
+                    }
                 }
             }
 
-            // 2. Validate zip archive contains VBCABLE_Setup_x64.exe
+            // 2. Validate zip archive contains expected installer
             try
             {
                 using var archive = ZipFile.OpenRead(zipPath);
                 bool hasSetupExe = archive.Entries.Any(e =>
-                    string.Equals(e.Name, "VBCABLE_Setup_x64.exe", StringComparison.OrdinalIgnoreCase));
+                    string.Equals(e.Name, setupExeName, StringComparison.OrdinalIgnoreCase));
 
                 if (!hasSetupExe)
                 {
-                    Debug.WriteLine("[DriverSetup] Zip archive does not contain VBCABLE_Setup_x64.exe");
-                    OpenWebsiteFallback();
+                    Debug.WriteLine($"[DriverSetup] Zip archive does not contain {setupExeName}");
                     return DriverInstallResult.Failed;
                 }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[DriverSetup] Zip validation failed: {ex.Message}");
-                OpenWebsiteFallback();
                 return DriverInstallResult.Failed;
             }
 
@@ -129,32 +156,32 @@ public static class DriverSetup
                 Debug.WriteLine($"[DriverSetup] Extraction failed: {ex.Message}");
                 if (!File.Exists(setupExePath))
                 {
-                    OpenWebsiteFallback();
                     return DriverInstallResult.Failed;
                 }
             }
 
             if (!File.Exists(setupExePath))
             {
-                OpenWebsiteFallback();
                 return DriverInstallResult.Failed;
             }
 
-            // 4. Authenticode validation BEFORE launching: verify publisher is VB-Audio Software / Vincent Burel
+            // 4. Authenticode validation BEFORE launching: accept Vincent Burel / BUREL VINCENT / VB-Audio
             try
             {
 #pragma warning disable SYSLIB0057
-                using var cert = X509Certificate.CreateFromSignedFile(setupExePath);
+                using var baseCert = X509Certificate.CreateFromSignedFile(setupExePath);
+                using var cert = new X509Certificate2(baseCert);
 #pragma warning restore SYSLIB0057
                 string subject = cert.Subject ?? string.Empty;
                 string issuer = cert.Issuer ?? string.Empty;
 
                 bool isVbAudio = subject.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase) ||
                                  subject.Contains("Vincent Burel", StringComparison.OrdinalIgnoreCase) ||
+                                 subject.Contains("BUREL VINCENT", StringComparison.OrdinalIgnoreCase) ||
                                  issuer.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase) ||
                                  issuer.Contains("Vincent Burel", StringComparison.OrdinalIgnoreCase);
 
-                if (!isVbAudio)
+                if (!isVbAudio || string.IsNullOrWhiteSpace(issuer))
                 {
                     Debug.WriteLine($"[DriverSetup] Authenticode verification failed. Subject: {subject}, Issuer: {issuer}");
                     return DriverInstallResult.Failed;
@@ -173,6 +200,7 @@ public static class DriverSetup
                 var psi = new ProcessStartInfo
                 {
                     FileName = setupExePath,
+                    Arguments = "-i",
                     WorkingDirectory = tempDir,
                     Verb = "runas",
                     UseShellExecute = true,
@@ -210,6 +238,12 @@ public static class DriverSetup
             bool installed = CheckDriver();
             if (installed)
             {
+                try
+                {
+                    EndpointRenamer.TryRenameEndpoints();
+                    DefaultDeviceSwitcher.MakeCableInputDefault();
+                }
+                catch { }
                 return DriverInstallResult.Success; // Exit code 0
             }
             else
