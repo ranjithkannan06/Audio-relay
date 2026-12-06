@@ -28,13 +28,28 @@ public class MockAudioEngine : IAudioEngine
     public float MasterVolume
     {
         get => _masterVolume;
-        set => _masterVolume = Math.Clamp(value, 0f, 1f);
+        set
+        {
+            float clamped = Math.Clamp(value, 0f, 1f);
+            if (Math.Abs(_masterVolume - clamped) > 0.001f)
+            {
+                _masterVolume = clamped;
+                MasterVolumeChanged?.Invoke(_masterVolume, _masterMuted);
+            }
+        }
     }
 
     public bool MasterMuted
     {
         get => _masterMuted;
-        set => _masterMuted = value;
+        set
+        {
+            if (_masterMuted != value)
+            {
+                _masterMuted = value;
+                MasterVolumeChanged?.Invoke(_masterVolume, _masterMuted);
+            }
+        }
     }
 
     public BufferProfile Profile
@@ -46,6 +61,7 @@ public class MockAudioEngine : IAudioEngine
     public event Action<bool>? DefaultDeviceChanged;
     public event Action<string, DeviceStreamingState, string?>? DeviceStateChanged;
     public event Action<string, float, float>? DeviceLevelsUpdated;
+    public event Action<float, bool>? MasterVolumeChanged;
     public event Action<DiagnosticsSnapshot>? DiagnosticsUpdated;
     public event Action? DevicesListChanged;
 

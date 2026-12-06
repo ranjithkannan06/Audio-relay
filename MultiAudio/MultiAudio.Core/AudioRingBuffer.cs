@@ -181,8 +181,11 @@ public class AudioRingBuffer
     {
         if (sampleDelta > 0)
         {
-            // Increasing delay: shift read position back (insert silence at read head)
-            int safeDelta = Math.Min(sampleDelta, _capacitySamples);
+            // Increasing delay: shift read position back without overflowing ring capacity
+            int maxInsertable = Math.Max(0, _capacitySamples - AvailableSamples);
+            int safeDelta = Math.Min(sampleDelta, maxInsertable);
+            if (safeDelta <= 0) return;
+
             long r = Volatile.Read(ref _readPos) - safeDelta;
             Volatile.Write(ref _readPos, r);
 
@@ -244,7 +247,12 @@ public class AudioRingBuffer
     public void InsertSilence(int framesToInsert, int crossfadeFrames = 240)
     {
         if (framesToInsert <= 0) return;
-        int samplesToInsert = framesToInsert * _channels;
+        long w = Volatile.Read(ref _writePos);
+        long avail = Math.Max(0, w - _readPos);
+        int maxInsertSamples = Math.Max(0, _capacitySamples - (int)avail);
+        int samplesToInsert = Math.Min(framesToInsert * _channels, maxInsertSamples);
+        if (samplesToInsert <= 0) return;
+
         long r = _readPos - samplesToInsert;
 
         int xfadeSamples = Math.Min(crossfadeFrames * _channels, samplesToInsert);

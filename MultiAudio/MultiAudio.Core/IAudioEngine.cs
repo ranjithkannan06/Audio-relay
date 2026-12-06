@@ -96,6 +96,7 @@ public interface IAudioEngine : IDisposable
     event Action<bool>? DefaultDeviceChanged; // isCableInputDefault
     event Action<string, DeviceStreamingState, string?>? DeviceStateChanged; // deviceId, state, error
     event Action<string, float, float>? DeviceLevelsUpdated; // deviceId, peak, rms
+    event Action<float, bool>? MasterVolumeChanged; // masterVolume, masterMuted
     event Action<DiagnosticsSnapshot>? DiagnosticsUpdated; // ~1 Hz
     event Action? DevicesListChanged;
 

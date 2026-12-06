@@ -50,6 +50,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
     private FadeMode _fadeMode = FadeMode.None;
     private int _fadePos;
     private int _fadeLen;
+    private volatile int _sourceSampleRate = 48000;
 
     // Gain smoothing
     private float _currentGain = 1.0f;
@@ -105,14 +106,14 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
 
         _targetController = new AdaptiveBufferTargetController(isBt, profile);
 
-        // 500ms float ring buffer for stereo frames (48000 * 2 * 0.5 = 48000 samples)
-        int ringCapacitySamples = 48000;
-        _ringBuffer = new AudioRingBuffer(ringCapacityCapacityForDevice(ringCapacitySamples), 2);
+        // 500ms float ring buffer for stereo frames up to 192kHz max safe capacity (48kHz default = 48000 samples)
+        int ringCapacitySamples = ringCapacityCapacityForDevice(48000);
+        _ringBuffer = new AudioRingBuffer(ringCapacitySamples, 2);
 
         _resampler = new WdlResampler();
         _resampler.SetMode(interp: true, filtercnt: 2, sinc: false, sinc_size: 0, sinc_interpsize: 0);
         _resampler.SetFilterParms(1.0f, 0.707f);
-        _resampler.SetRates(48000.0, Info.SampleRate);
+        _resampler.SetRates(_sourceSampleRate, Info.SampleRate);
 
         _driftCompensator = new DriftCompensator(alpha: 0.005);
         _fadeLen = Math.Max(64, (int)Math.Round(0.400 * Info.SampleRate)); // 400ms smooth fade-in
@@ -160,6 +161,21 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
         };
     }
 
+    public void SetSourceSampleRate(int sourceSampleRate)
+    {
+        int clamped = Math.Clamp(sourceSampleRate, 8000, 192000);
+        if (_sourceSampleRate == clamped) return;
+
+        lock (_controlLock)
+        {
+            _sourceSampleRate = clamped;
+            _resampler.SetRates(_sourceSampleRate, Info.SampleRate);
+            double desiredMs = _targetController.CurrentTargetMs + Info.DelayMs;
+            int seedSamples = (int)Math.Round((desiredMs * _sourceSampleRate / 1000.0) * 2);
+            _ringBuffer.TargetRetainSamples = seedSamples;
+        }
+    }
+
     public void InitializeStream(BufferProfile profile)
     {
         lock (_controlLock)
@@ -171,7 +187,8 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
                 Info.Channels = _mixFormat.Channels;
                 Info.BitsPerSample = _mixFormat.BitsPerSample;
 
-                _resampler.SetRates(48000.0, Info.SampleRate);
+                double srcRate = _sourceSampleRate;
+                _resampler.SetRates(srcRate, Info.SampleRate);
                 _fadeLen = Math.Max(64, (int)Math.Round(0.400 * Info.SampleRate)); // 400ms fade-in
 
                 int latencyMs = GetLatencyMsForProfile(profile);
@@ -179,7 +196,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
 
                 // Preseed ring buffer with initial desired queue depth
                 double desiredMs = _targetController.CurrentTargetMs + Info.DelayMs;
-                int seedSamples = (int)Math.Round((desiredMs * 48000.0 / 1000.0) * 2);
+                int seedSamples = (int)Math.Round((desiredMs * srcRate / 1000.0) * 2);
                 _ringBuffer.PreseedSilence(seedSamples);
                 _ringBuffer.TargetRetainSamples = seedSamples;
                 _latencyServo.Reset();
@@ -214,7 +231,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             _latencyServo.Reset();
 
             double desiredMs = _targetController.CurrentTargetMs + Info.DelayMs;
-            int seedSamples = (int)Math.Round((desiredMs * 48000.0 / 1000.0) * 2);
+            int seedSamples = (int)Math.Round((desiredMs * _sourceSampleRate / 1000.0) * 2);
             _ringBuffer.PreseedSilence(seedSamples);
             _ringBuffer.TargetRetainSamples = seedSamples;
         }
@@ -233,13 +250,13 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             if (Info.Enabled == enabled) return;
             Info.Enabled = enabled;
 
-            if (Info.State == DeviceStreamingState.Error || Info.State == DeviceStreamingState.Resetting)
+            if (Info.State == DeviceStreamingState.Error || Info.State == DeviceStreamingState.Resetting || Info.State == DeviceStreamingState.Disconnected)
                 return;
 
             if (enabled)
             {
                 double desiredMs = _targetController.CurrentTargetMs + Info.DelayMs;
-                int seedSamples = (int)Math.Round((desiredMs * 48000.0 / 1000.0) * 2);
+                int seedSamples = (int)Math.Round((desiredMs * _sourceSampleRate / 1000.0) * 2);
                 _ringBuffer.PreseedSilence(seedSamples);
                 _ringBuffer.TargetRetainSamples = seedSamples;
                 _latencyServo.Reset();
@@ -258,6 +275,15 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             else
             {
                 _ringBuffer.Clear();
+                bool callbackIdle = _lastCallbackTimestamp == 0 ||
+                    ((double)(Stopwatch.GetTimestamp() - _lastCallbackTimestamp) * 1000.0 / Stopwatch.Frequency) > 150.0;
+                if (callbackIdle || Info.State == DeviceStreamingState.Stalled || Info.State == DeviceStreamingState.Starved)
+                {
+                    _fadeMode = FadeMode.None;
+                    SetStreamingState(DeviceStreamingState.Gated, null);
+                    return;
+                }
+
                 if (_fadeMode == FadeMode.FadingIn)
                 {
                     _fadePos = Math.Max(0, _fadeLen - _fadePos);
@@ -292,8 +318,9 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
         lock (_controlLock)
         {
             double clamped = Math.Clamp(delayMs, 0.0, 500.0);
-            int oldFrames = DelayHelper.DelayMsToFrames(Info.DelayMs, 48000);
-            int newFrames = DelayHelper.DelayMsToFrames(clamped, 48000);
+            int srcRate = _sourceSampleRate;
+            int oldFrames = DelayHelper.DelayMsToFrames(Info.DelayMs, srcRate);
+            int newFrames = DelayHelper.DelayMsToFrames(clamped, srcRate);
             int frameDelta = newFrames - oldFrames;
 
             Info.DelayMs = clamped;
@@ -379,7 +406,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             {
                 // Callback stalled for > 100ms and resumed: flush and preseed with desiredQueueMs
                 double desiredMs = _targetController.CurrentTargetMs + Info.DelayMs;
-                int seedSamples = (int)Math.Round((desiredMs * 48000.0 / 1000.0) * 2);
+                int seedSamples = (int)Math.Round((desiredMs * _sourceSampleRate / 1000.0) * 2);
                 _ringBuffer.PreseedSilence(seedSamples);
                 _ringBuffer.TargetRetainSamples = seedSamples;
                 _latencyServo.Reset();
@@ -415,23 +442,25 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
                 Info.PeakLevel = 0.0f;
                 Info.RmsLevel = 0.0f;
                 _currentGain = targetGain;
-                UpdateDiagnostics(48000.0);
+                UpdateDiagnostics(_sourceSampleRate);
                 return count;
             }
+
+            double srcRate = _sourceSampleRate;
 
             // Adaptive target stability update
             _targetController.UpdateStability();
             double desiredQueueMs = _targetController.CurrentTargetMs + Info.DelayMs;
             Info.TargetMs = desiredQueueMs;
-            _ringBuffer.TargetRetainSamples = (int)Math.Round((desiredQueueMs * 48000.0 / 1000.0) * 2);
+            _ringBuffer.TargetRetainSamples = (int)Math.Round((desiredQueueMs * srcRate / 1000.0) * 2);
 
             // Current queued ms
-            double queuedMs = (_ringBuffer.AvailableSamples / 2.0 / 48000.0) * 1000.0;
+            double queuedMs = (_ringBuffer.AvailableSamples / 2.0 / srcRate) * 1000.0;
             Info.QueuedMs = queuedMs;
 
             // Two-Stage Latency Servo (Coarse skip crossfade + Fine PI resample within +/-300 ppm)
             double dtSec = (double)framesRequested / Math.Max(1.0, Info.SampleRate);
-            var (effectiveSourceRate, coarseAction, frameDelta) = _latencyServo.Update(queuedMs, desiredQueueMs, 48000.0, dtSec);
+            var (effectiveSourceRate, coarseAction, frameDelta) = _latencyServo.Update(queuedMs, desiredQueueMs, srcRate, dtSec);
 
             if (coarseAction == ServoCoarseAction.DropExcess)
             {
@@ -624,8 +653,9 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
 
     private void UpdateDiagnostics(double effectiveSourceRate)
     {
+        double srcRate = _sourceSampleRate;
         double desiredQueueMs = _targetController.CurrentTargetMs + Info.DelayMs;
-        double queuedMs = (_ringBuffer.AvailableSamples / 2.0 / 48000.0) * 1000.0;
+        double queuedMs = (_ringBuffer.AvailableSamples / 2.0 / srcRate) * 1000.0;
 
         Diagnostics.BufferFillPercent = _ringBuffer.FillPercentage * 100.0f;
         Diagnostics.QueuedMs = queuedMs;
@@ -640,8 +670,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
         Diagnostics.DriftPpm = _latencyServo.CurrentPpm;
         Diagnostics.IsStarved = Info.IsStarved;
         Diagnostics.IsStandingQueue = _latencyServo.IsStandingQueue;
-        // Accurate drift ratio relative to 48kHz base capture
-        Diagnostics.ResampleRatio = effectiveSourceRate / 48000.0;
+        Diagnostics.ResampleRatio = effectiveSourceRate / srcRate;
     }
 
     public void CheckStall()
@@ -693,7 +722,12 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
     {
         lock (_controlLock)
         {
+            if (_device != null && !ReferenceEquals(_device, device))
+            {
+                try { _device.Dispose(); } catch { }
+            }
             _device = device;
+            Info.Name = device.FriendlyName;
             InitializeStream(profile);
             if (Info.Enabled)
             {
@@ -724,6 +758,12 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             }
             catch { }
             _wasapiOut = null;
+
+            try
+            {
+                _device?.Dispose();
+            }
+            catch { }
         }
     }
 }

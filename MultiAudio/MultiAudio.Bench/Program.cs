@@ -231,7 +231,6 @@ public class Program
         var renderPeriods = new List<double>();
 
         long prevCaptureTimestamp = 0;
-        long prevRenderTimestamp = 0;
 
         int initialGen0 = GC.CollectionCount(0);
         int initialGen1 = GC.CollectionCount(1);
