@@ -22,11 +22,16 @@ public class DeviceItemViewModel : ViewModelBase
     private float _currentDisplayLevel;
 
     public string Id { get; }
-    public string Name { get; }
+    private string _name;
+    public string Name
+    {
+        get => _name;
+        private set => SetProperty(ref _name, value);
+    }
     public int SampleRate { get; }
     public int BitsPerSample { get; }
     public int Channels { get; }
-    public double DriverLatencyMs { get; }
+    public double DriverLatencyMs { get; private set; }
     public double? MeasuredLatencyMs { get; private set; }
     public DateTime? MeasuredDate { get; private set; }
 
@@ -129,6 +134,8 @@ public class DeviceItemViewModel : ViewModelBase
             var storage = DeviceSettingsStorage.Load();
             storage.Devices[Id] = new SavedDeviceSettings
             {
+                DeviceId = Id,
+                DeviceName = Name,
                 Enabled = _enabled,
                 Volume = _volume,
                 Muted = _muted,
@@ -256,7 +263,7 @@ public class DeviceItemViewModel : ViewModelBase
     {
         _engine = engine;
         Id = info.Id;
-        Name = info.Name;
+        _name = info.Name;
         SampleRate = info.SampleRate;
         BitsPerSample = info.BitsPerSample;
         Channels = info.Channels;
@@ -270,24 +277,27 @@ public class DeviceItemViewModel : ViewModelBase
         _delayMs = info.DelayMs;
         _state = info.State;
         _lastError = info.LastError;
+        _targetMs = info.TargetMs > 0 ? info.TargetMs : 10.0;
 
         DecreaseDelayCommand = new RelayCommand(() => DelayMs -= 5.0);
         IncreaseDelayCommand = new RelayCommand(() => DelayMs += 5.0);
         ToggleMuteCommand = new RelayCommand(() => Muted = !Muted);
         ResetCommand = new RelayCommand(Reset);
+    }
 
-        _engine.DefaultDeviceChanged += _ =>
+    public void UpdateFrom(DeviceOutputInfo info)
+    {
+        Name = info.Name;
+        if (Math.Abs(DriverLatencyMs - info.DriverLatencyMs) > 0.1)
         {
-            var dispatcher = System.Windows.Application.Current?.Dispatcher;
-            if (dispatcher != null && !dispatcher.CheckAccess())
-            {
-                dispatcher.InvokeAsync(NotifyRoutingStateChanged);
-            }
-            else
-            {
-                NotifyRoutingStateChanged();
-            }
-        };
+            DriverLatencyMs = info.DriverLatencyMs;
+            OnPropertyChanged(nameof(DriverLatencyBadge));
+        }
+        UpdateState(info.State, info.LastError);
+        if (info.TargetMs > 0)
+        {
+            TargetMs = info.TargetMs;
+        }
     }
 
     public void UpdatePendingLevels(float peak, float rms)

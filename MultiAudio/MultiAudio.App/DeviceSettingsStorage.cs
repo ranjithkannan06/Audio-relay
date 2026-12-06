@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Threading;
 using MultiAudio.Core;
 
 namespace MultiAudio.App;
@@ -42,6 +43,11 @@ public static class DeviceSettingsStorage
         "MultiAudio");
     private static readonly string SettingsFilePath = Path.Combine(SettingsDir, "settings.json");
     private static readonly object FileLock = new();
+    private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
+
+    private static AppSettingsModel? _cachedModel;
+    private static System.Threading.Timer? _debounceTimer;
+    private static bool _dirty;
 
     public static AppSettingsModel Load() => LoadSettings();
 
@@ -49,17 +55,29 @@ public static class DeviceSettingsStorage
     {
         lock (FileLock)
         {
+            if (_cachedModel != null)
+            {
+                return _cachedModel;
+            }
+
             try
             {
                 if (File.Exists(SettingsFilePath))
                 {
                     string json = File.ReadAllText(SettingsFilePath);
                     var settings = JsonSerializer.Deserialize<AppSettingsModel>(json);
-                    if (settings != null) return settings;
+                    if (settings != null)
+                    {
+                        settings.Devices ??= new(StringComparer.OrdinalIgnoreCase);
+                        _cachedModel = settings;
+                        return _cachedModel;
+                    }
                 }
             }
             catch { }
-            return new AppSettingsModel();
+
+            _cachedModel = new AppSettingsModel();
+            return _cachedModel;
         }
     }
 
@@ -67,10 +85,30 @@ public static class DeviceSettingsStorage
     {
         lock (FileLock)
         {
+            _cachedModel = model;
+            _dirty = true;
+            _debounceTimer?.Dispose();
+            _debounceTimer = new System.Threading.Timer(_ => FlushImmediate(), null, 350, Timeout.Infinite);
+        }
+    }
+
+    public static void FlushImmediate()
+    {
+        lock (FileLock)
+        {
+            _debounceTimer?.Dispose();
+            _debounceTimer = null;
+
+            if (!_dirty || _cachedModel == null)
+            {
+                return;
+            }
+
+            _dirty = false;
             try
             {
                 Directory.CreateDirectory(SettingsDir);
-                string json = JsonSerializer.Serialize(model, new JsonSerializerOptions { WriteIndented = true });
+                string json = JsonSerializer.Serialize(_cachedModel, SerializerOptions);
                 string temp = SettingsFilePath + ".tmp";
                 File.WriteAllText(temp, json);
                 File.Move(temp, SettingsFilePath, true);

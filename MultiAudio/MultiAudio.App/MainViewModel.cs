@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -28,6 +29,8 @@ public class MainViewModel : ViewModelBase
     private bool _checkCableDefault;
     private bool _checkSignalReceived;
     private bool _isCableInputDefault;
+    private bool _isWindowVisible = true;
+    private bool _syncingMasterFromEngine;
     private float _masterVolume;
     private bool _masterMuted;
 
@@ -92,9 +95,16 @@ public class MainViewModel : ViewModelBase
             var clamped = Math.Clamp(value, 0f, 1f);
             if (SetProperty(ref _masterVolume, clamped))
             {
-                _engine.MasterVolume = clamped;
+                if (!_syncingMasterFromEngine)
+                {
+                    _engine.MasterVolume = clamped;
+                }
                 OnPropertyChanged(nameof(MasterVolumePercent));
                 OnPropertyChanged(nameof(MasterVolumePercentText));
+                foreach (var dev in Devices)
+                {
+                    dev.UpdateEffectiveLevel();
+                }
                 try
                 {
                     var storage = DeviceSettingsStorage.Load();
@@ -121,8 +131,22 @@ public class MainViewModel : ViewModelBase
         {
             if (SetProperty(ref _masterMuted, value))
             {
-                _engine.MasterMuted = value;
+                if (!_syncingMasterFromEngine)
+                {
+                    _engine.MasterMuted = value;
+                }
                 OnPropertyChanged(nameof(MasterMuteIcon));
+                foreach (var dev in Devices)
+                {
+                    dev.UpdateEffectiveLevel();
+                }
+                try
+                {
+                    var storage = DeviceSettingsStorage.Load();
+                    storage.MasterMuted = value;
+                    storage.Save();
+                }
+                catch { }
             }
         }
     }
@@ -142,6 +166,13 @@ public class MainViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsBufferProfileLowLatencyWiredOnly));
                 OnPropertyChanged(nameof(IsBufferProfileBalanced));
                 OnPropertyChanged(nameof(IsBufferProfileSafe));
+                try
+                {
+                    var storage = DeviceSettingsStorage.Load();
+                    storage.Profile = value;
+                    storage.Save();
+                }
+                catch { }
             }
         }
     }
@@ -284,6 +315,7 @@ public class MainViewModel : ViewModelBase
     public ICommand RestorePreviousDefaultCommand { get; }
     public ICommand InstallDriverCommand { get; }
     public ICommand RenameCableToMultiCasterCommand { get; }
+    public ICommand QuitApplicationCommand { get; }
 
     public MainViewModel(IAudioEngine engine)
     {
@@ -293,6 +325,8 @@ public class MainViewModel : ViewModelBase
         {
             _engine.MasterVolume = storage.MasterVolume.Value;
         }
+        _engine.MasterMuted = storage.MasterMuted;
+        _engine.Profile = storage.Profile;
         _engine.AutoAddNewDevices = storage.AutoAddNewDevices;
         _engine.KeepMultiCasterAsDefault = storage.KeepMultiCasterAsDefault;
 
@@ -312,7 +346,16 @@ public class MainViewModel : ViewModelBase
         MakeCableInputDefaultCommand = new RelayCommand(MakeCableInputDefault);
         RestorePreviousDefaultCommand = new RelayCommand(RestorePreviousDefault);
         InstallDriverCommand = new RelayCommand(InstallDriver);
-        RenameCableToMultiCasterCommand = new RelayCommand(() => EndpointRenamer.RenameEndpointsElevated());
+        RenameCableToMultiCasterCommand = new RelayCommand(RenameEndpoints);
+        QuitApplicationCommand = new RelayCommand(() =>
+        {
+            if (WpfApplication.Current?.MainWindow is MainWindow mw)
+            {
+                mw.AllowClose = true;
+            }
+            DeviceSettingsStorage.FlushImmediate();
+            WpfApplication.Current?.Shutdown();
+        });
 
         if (_engine is AudioEngine audioEngine)
         {
@@ -326,14 +369,13 @@ public class MainViewModel : ViewModelBase
         _engine.DefaultDeviceChanged += OnDefaultDeviceChanged;
         _engine.DeviceStateChanged += OnDeviceStateChanged;
         _engine.DeviceLevelsUpdated += OnDeviceLevelsUpdated;
+        _engine.MasterVolumeChanged += OnEngineMasterVolumeChanged;
         _engine.DiagnosticsUpdated += OnDiagnosticsUpdated;
         _engine.DevicesListChanged += OnDevicesListChanged;
 
-        // Populate initial devices
+        // Populate initial devices synchronously (fast cache already loaded), then run COM setup check non-blocking
         LoadDevices();
-
-        // Run initial setup check
-        RunSetupChecks();
+        _ = RunSetupChecksAsync();
 
         // 10 Hz UI Throttle Timer for smooth, ultra-low CPU level meter animation
         _uiThrottleTimer = new DispatcherTimer(DispatcherPriority.Render)
@@ -349,9 +391,11 @@ public class MainViewModel : ViewModelBase
 
     public void SetWindowVisibility(bool isVisible)
     {
+        _isWindowVisible = isVisible;
         if (isVisible)
         {
             if (!_uiThrottleTimer.IsEnabled) _uiThrottleTimer.Start();
+            LoadDevices();
         }
         else
         {
@@ -367,6 +411,7 @@ public class MainViewModel : ViewModelBase
 
     private void OnThrottleTick(object? sender, EventArgs e)
     {
+        if (!_isWindowVisible) return;
         // Flush level meters on UI thread ~10 times per second
         foreach (var dev in Devices)
         {
@@ -376,11 +421,27 @@ public class MainViewModel : ViewModelBase
 
     private void LoadDevices()
     {
-        Devices.Clear();
         var storage = DeviceSettingsStorage.Load();
         var list = _engine.GetDevices();
+        var activeIds = list.Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = Devices.Count - 1; i >= 0; i--)
+        {
+            if (!activeIds.Contains(Devices[i].Id))
+            {
+                Devices.RemoveAt(i);
+            }
+        }
+
         foreach (var item in list)
         {
+            var existing = Devices.FirstOrDefault(d => string.Equals(d.Id, item.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                existing.UpdateFrom(item);
+                continue;
+            }
+
             if (storage.Devices.TryGetValue(item.Id, out var saved))
             {
                 item.Enabled = saved.Enabled;
@@ -392,6 +453,21 @@ public class MainViewModel : ViewModelBase
                 _engine.SetDeviceDelay(item.Id, saved.DelayMs);
                 _engine.SetDeviceEnabled(item.Id, saved.Enabled);
             }
+            else
+            {
+                // Persist first-seen safe initial volume so device remembers safe level across restarts
+                storage.Devices[item.Id] = new SavedDeviceSettings
+                {
+                    DeviceId = item.Id,
+                    DeviceName = item.Name,
+                    Enabled = item.Enabled,
+                    Volume = item.Volume,
+                    Muted = item.Muted,
+                    DelayMs = item.DelayMs
+                };
+                storage.Save();
+            }
+
             Devices.Add(new DeviceItemViewModel(item, _engine));
         }
     }
@@ -399,12 +475,33 @@ public class MainViewModel : ViewModelBase
     public void RunSetupChecks()
     {
         var result = SetupChecker.RunChecks(CheckSignalReceived);
+        ApplySetupCheckStatus(result);
+    }
+
+    private async Task RunSetupChecksAsync()
+    {
+        var result = await Task.Run(() => SetupChecker.RunChecks(CheckSignalReceived));
+        var dispatcher = WpfApplication.Current?.Dispatcher;
+        if (dispatcher != null)
+        {
+            await dispatcher.InvokeAsync(() => ApplySetupCheckStatus(result));
+        }
+        else
+        {
+            ApplySetupCheckStatus(result);
+        }
+    }
+
+    private void ApplySetupCheckStatus(SetupCheckStatus result)
+    {
         CheckCableInput = result.CableInputPresent;
         CheckCableOutput = result.CableOutputPresent;
         CheckCableDefault = result.CableInputIsDefault;
         IsCableInputDefault = result.CableInputIsDefault || _engine.IsCableInputDefault;
         OnPropertyChanged(nameof(IsDriverInstalled));
         OnPropertyChanged(nameof(IsDriverMissing));
+        OnPropertyChanged(nameof(ManualOverrideNotice));
+        OnPropertyChanged(nameof(HasManualOverrideNotice));
 
         // Automatically expand setup panel if any check fails
         if (!result.CableInputPresent || !result.CableOutputPresent || !result.CableInputIsDefault)
@@ -413,43 +510,58 @@ public class MainViewModel : ViewModelBase
         }
     }
 
-    private void MakeCableInputDefault()
+    private async void MakeCableInputDefault()
     {
-        bool success = DefaultDeviceSwitcher.MakeCableInputDefault();
-        RunSetupChecks();
+        bool success = await Task.Run(() => DefaultDeviceSwitcher.MakeCableInputDefault());
+        await Task.Run(() => _engine.RefreshDevices());
+        LoadDevices();
+        await RunSetupChecksAsync();
         if (!success)
         {
-            WpfMessageBox.Show("Could not set MultiAudio (CABLE Input) as default device automatically. Windows Sound Settings has been opened for manual selection.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            WpfMessageBox.Show("Could not set MultiCaster (CABLE Input) as default device automatically. Windows Sound Settings has been opened for manual selection.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
-    private void RestorePreviousDefault()
+    private async void RestorePreviousDefault()
     {
-        bool success = DefaultDeviceSwitcher.RestorePreviousDefault();
-        RunSetupChecks();
+        bool success = await Task.Run(() => DefaultDeviceSwitcher.RestorePreviousDefault());
+        await RunSetupChecksAsync();
         if (!success)
         {
             WpfMessageBox.Show("No previous default audio device was saved or the device is no longer available.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
+    private async void RenameEndpoints()
+    {
+        bool ok = await Task.Run(() => EndpointRenamer.RenameEndpointsElevated());
+        await Task.Run(() => _engine.RefreshDevices());
+        LoadDevices();
+        await RunSetupChecksAsync();
+        if (ok)
+        {
+            WpfMessageBox.Show("Virtual cable endpoint renamed to MultiCaster.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
     private async void InstallDriver()
     {
-        var result = await System.Threading.Tasks.Task.Run(() => DriverSetup.InstallDriver());
-        RunSetupChecks();
-        RefreshDevices();
+        var result = await Task.Run(() => DriverSetup.InstallDriver());
+        await Task.Run(() => _engine.RefreshDevices());
+        LoadDevices();
+        await RunSetupChecksAsync();
 
         if (result == DriverInstallResult.Success)
         {
-            WpfMessageBox.Show("VB-CABLE Driver installed successfully!", "MultiAudio Setup", MessageBoxButton.OK, MessageBoxImage.Information);
+            WpfMessageBox.Show("MultiCaster virtual audio driver installed and activated!", "MultiAudio Setup", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         else if (result == DriverInstallResult.RestartRequired)
         {
-            WpfMessageBox.Show("VB-CABLE Driver was installed, but Windows requires a system restart before the audio endpoints become active.", "System Restart Required", MessageBoxButton.OK, MessageBoxImage.Information);
+            WpfMessageBox.Show("Driver was installed, but Windows requires a system restart before the virtual audio endpoints become active.", "System Restart Required", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         else
         {
-            WpfMessageBox.Show("Could not complete driver installation automatically. The VB-Audio website has been opened in your browser for manual download.", "MultiAudio Driver Setup", MessageBoxButton.OK, MessageBoxImage.Warning);
+            WpfMessageBox.Show("Could not complete driver installation. Please make sure you accepted the administrator prompt.", "MultiAudio Driver Setup", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -469,11 +581,11 @@ public class MainViewModel : ViewModelBase
         }
     }
 
-    private void RefreshDevices()
+    private async void RefreshDevices()
     {
-        _engine.RefreshDevices();
+        await Task.Run(() => _engine.RefreshDevices());
         LoadDevices();
-        RunSetupChecks();
+        await RunSetupChecksAsync();
     }
 
     private void OnDefaultDeviceChanged(bool isDefault)
@@ -482,6 +594,29 @@ public class MainViewModel : ViewModelBase
         {
             IsCableInputDefault = isDefault;
             CheckCableDefault = isDefault;
+            OnPropertyChanged(nameof(ManualOverrideNotice));
+            OnPropertyChanged(nameof(HasManualOverrideNotice));
+            foreach (var dev in Devices)
+            {
+                dev.NotifyRoutingStateChanged();
+            }
+        });
+    }
+
+    private void OnEngineMasterVolumeChanged(float volume, bool muted)
+    {
+        WpfApplication.Current?.Dispatcher.InvokeAsync(() =>
+        {
+            _syncingMasterFromEngine = true;
+            try
+            {
+                MasterVolume = volume;
+                MasterMuted = muted;
+            }
+            finally
+            {
+                _syncingMasterFromEngine = false;
+            }
         });
     }
 
@@ -496,6 +631,7 @@ public class MainViewModel : ViewModelBase
 
     private void OnDeviceLevelsUpdated(string deviceId, float peak, float rms)
     {
+        if (!_isWindowVisible) return;
         // Thread-safe update into pending buffers (non-blocking)
         var dev = Devices.FirstOrDefault(d => d.Id == deviceId);
         if (dev != null)
@@ -511,6 +647,15 @@ public class MainViewModel : ViewModelBase
 
     private void OnDiagnosticsUpdated(DiagnosticsSnapshot snapshot)
     {
+        if (!_isWindowVisible && !IsDiagnosticsExpanded)
+        {
+            if (snapshot.CaptureRms > 0.001f && !CheckSignalReceived)
+            {
+                WpfApplication.Current?.Dispatcher.InvokeAsync(() => CheckSignalReceived = true);
+            }
+            return;
+        }
+
         WpfApplication.Current?.Dispatcher.InvokeAsync(() =>
         {
             Diagnostics.Update(snapshot, id =>
