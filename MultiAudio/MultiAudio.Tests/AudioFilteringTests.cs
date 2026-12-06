@@ -9,6 +9,8 @@ public class AudioFilteringTests
     [TestMethod]
     [DataRow("CABLE Output (VB-Audio Virtual Cable)", true)]
     [DataRow("CABLE Input (VB-Audio Virtual Cable)", true)]
+    [DataRow("MultiCaster", true)]
+    [DataRow("MultiCaster Output", true)]
     [DataRow("VB-Audio VoiceMeeter VAIO", true)]
     [DataRow("FxSound Speakers (FxSound Audio Enhancer)", true)]
     [DataRow("Speakers (2- Realtek(R) Audio)", false)]
@@ -19,6 +21,18 @@ public class AudioFilteringTests
     {
         bool excluded = AudioFiltering.ShouldExcludeEndpoint(deviceName, "test-id-123");
         Assert.AreEqual(expectedExclude, excluded, $"Endpoint '{deviceName}' exclusion status mismatch.");
+    }
+
+    [TestMethod]
+    public void TestCableIdentification_SupportsRenamedMultiCasterEndpoints()
+    {
+        Assert.IsTrue(AudioFiltering.IsCableInput("CABLE Input (VB-Audio Virtual Cable)"));
+        Assert.IsTrue(AudioFiltering.IsCableInput("MultiCaster"));
+        Assert.IsFalse(AudioFiltering.IsCableInput("MultiCaster Output"));
+
+        Assert.IsTrue(AudioFiltering.IsCableOutput("CABLE Output (VB-Audio Virtual Cable)"));
+        Assert.IsTrue(AudioFiltering.IsCableOutput("MultiCaster Output"));
+        Assert.IsFalse(AudioFiltering.IsCableOutput("MultiCaster"));
     }
 
     [TestMethod]

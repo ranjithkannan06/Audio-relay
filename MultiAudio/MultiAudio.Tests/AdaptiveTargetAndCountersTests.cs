@@ -140,4 +140,20 @@ public class AdaptiveTargetAndCountersTests
         Assert.IsFalse(compensator.IsStarved);
         Assert.AreEqual(0.0, compensator.CurrentDriftPpm);
     }
+
+    [TestMethod]
+    public void TestRingBuffer_AdjustDelayAndInsertSilenceRespectCapacity()
+    {
+        var ring = new AudioRingBuffer(1000, channels: 2);
+        float[] src = new float[800];
+        Array.Fill(src, 0.42f);
+        ring.Write(src, 0, 800);
+
+        // Attempt to insert more silence than free space (free space = 200 samples = 100 frames)
+        ring.AdjustDelay(500);
+        Assert.AreEqual(1000, ring.AvailableSamples);
+
+        ring.InsertSilence(500, crossfadeFrames: 10);
+        Assert.IsTrue(ring.AvailableSamples <= 1000);
+    }
 }

@@ -173,4 +173,21 @@ public class UiViewModelTests
 
         engine.Dispose();
     }
+
+    [TestMethod]
+    public void TestMainViewModel_MasterVolumeUpdatesDeviceEffectiveLevel()
+    {
+        var mockEngine = new MockAudioEngine();
+        var vm = new MainViewModel(mockEngine);
+        if (vm.Devices.Count > 0)
+        {
+            var first = vm.Devices[0];
+            first.Muted = false;
+            first.Volume = 0.5f;
+            vm.MasterMuted = false;
+            vm.MasterVolume = 0.5f;
+
+            Assert.AreEqual(25, first.EffectiveLevelPercent);
+        }
+    }
 }

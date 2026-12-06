@@ -76,9 +76,15 @@ try {
         exit 1
     }
 
-    # Move/Copy to installer/dist/MultiAudio.exe
+    # Move/Copy to installer/dist/MultiAudio.exe and dist/windows/MultiAudio.exe
     Copy-Item -Path $publishedExe.FullName -Destination $TargetExe -Force
-    Write-Host "Published single-file binary to: $TargetExe" -ForegroundColor Green
+    $RootWinDistDir = Join-Path $RepoRoot "dist\windows"
+    if (-not (Test-Path $RootWinDistDir)) {
+        New-Item -ItemType Directory -Path $RootWinDistDir -Force | Out-Null
+    }
+    $RootWinExe = Join-Path $RootWinDistDir "MultiAudio.exe"
+    Copy-Item -Path $publishedExe.FullName -Destination $RootWinExe -Force
+    Write-Host "Published single-file binary to: $TargetExe and $RootWinExe" -ForegroundColor Green
     $fileItem = Get-Item $TargetExe
     Write-Host ("Binary size: {0:N2} MB" -f ($fileItem.Length / 1MB)) -ForegroundColor Green
 
