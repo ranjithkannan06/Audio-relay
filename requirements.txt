@@ -1,9 +1,0 @@
-flask
-flask-socketio
-simple-websocket
-sounddevice
-soundfile
-soundcard
-numpy
-requests
-qrcode

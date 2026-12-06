@@ -1,57 +1,43 @@
-# Git Ignore for Audio Relay / SyncSpeaker project
+# MultiAudio Cross-Platform (Windows + Linux)
 
-# Temporary workspace directories (to be deleted, but ignored just in case)
+# Local workspace / tool artifacts
 .tmp-audio-relay/
 .repo-temp/
 .agents/
 
-
-# Python files
-**/__pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# Flutter / Dart / Pub build files
-**/.dart_tool/
-**/build/
-**/.flutter-plugins
-**/.flutter-plugins-dependencies
-**/.pub-cache/
-**/.pub/
-
-# IDE files
+# IDE & OS files
 **/.idea/
 **/.vscode/
 **/*.iml
 **/*.ipr
 **/*.iws
-
-# OS files
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# Logs
 *.log
+*.user
 
-# Environment
-.env
-.venv
-venv/
-
-# VB-CABLE Driver files
+# VB-CABLE proprietary driver packages (never track in git)
 VBCABLE*
+**/Resources/VBCABLE*
 *.zip
 
-# .NET Build outputs
+# .NET Build & Test outputs
 **/bin/
 **/obj/
 **/publish/
+**/TestResults/
 *.exe
 *.dll
 *.pdb
-*.user
+
+# CMake / Linux build & release outputs
+**/cmake-build-*/
+**/build/
+dist/
+MultiAudio.Linux/build/
+installer/dist/
+installer/Output/
 
 
 
