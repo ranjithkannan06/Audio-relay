@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+BUILD_DIR="$SCRIPT_DIR/build"
+DIST_DIR="$REPO_ROOT/dist/linux"
+
+echo "=== Building MultiAudio for Linux ==="
+mkdir -p "$BUILD_DIR" "$DIST_DIR"
+
+cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$BUILD_DIR" -j"$(nproc)"
+
+echo ""
+echo "=== Running MultiAudio Linux Unit Tests ==="
+"$BUILD_DIR/multiaudio_linux_tests"
+
+echo ""
+echo "=== Packaging Standalone Linux Output ==="
+cp "$BUILD_DIR/MultiAudio" "$DIST_DIR/MultiAudio"
+cp "$BUILD_DIR/multiaudio_linux_tests" "$DIST_DIR/multiaudio_linux_tests"
+cp "$SCRIPT_DIR/resources/multiaudio.svg" "$DIST_DIR/multiaudio.svg"
+cp "$SCRIPT_DIR/resources/multiaudio.desktop" "$DIST_DIR/multiaudio.desktop"
+cp "$SCRIPT_DIR/resources/install.sh" "$DIST_DIR/install.sh"
+chmod +x "$DIST_DIR/MultiAudio" "$DIST_DIR/multiaudio_linux_tests" "$DIST_DIR/install.sh"
+
+echo "Linux build staged at: $DIST_DIR"
+ls -lh "$DIST_DIR"

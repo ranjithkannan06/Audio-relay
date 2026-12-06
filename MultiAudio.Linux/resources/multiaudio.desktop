@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MultiAudio
+GenericName=Multi-Device Audio Router
+Comment=Route system audio simultaneously to multiple speakers and headphones
+Exec=/usr/local/bin/MultiAudio
+Icon=multiaudio
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=audio;pulseaudio;pipewire;bluetooth;splitter;
+StartupNotify=false
