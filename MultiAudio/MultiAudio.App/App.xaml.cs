@@ -137,6 +137,7 @@ public partial class App : WpfApplication
 
     protected override void OnExit(ExitEventArgs e)
     {
+        DeviceSettingsStorage.FlushImmediate();
         _showEvent?.Dispose();
         _singleInstanceMutex?.Dispose();
         if (DefaultDeviceSwitcher.RestoreOnExit)

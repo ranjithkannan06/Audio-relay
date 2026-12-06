@@ -1,8 +1,10 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Forms;
+using System.Windows.Interop;
 
 namespace MultiAudio.App;
 
@@ -12,6 +14,9 @@ public class TrayService : IDisposable
     private readonly Window _window;
     private readonly MainViewModel _viewModel;
     private bool _isDisposed;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     public TrayService(Window window, MainViewModel viewModel)
     {
@@ -28,7 +33,7 @@ public class TrayService : IDisposable
         var contextMenu = new ContextMenuStrip();
         var openItem = new ToolStripMenuItem("Open MultiAudio", null, (s, e) => ShowWindow());
         var settingsItem = new ToolStripMenuItem("Settings", null, (s, e) => ShowSettings());
-        var exitItem = new ToolStripMenuItem("Exit", null, (s, e) => ExitApp());
+        var exitItem = new ToolStripMenuItem("Exit MultiAudio", null, (s, e) => ExitApp());
 
         contextMenu.Items.Add(openItem);
         contextMenu.Items.Add(settingsItem);
@@ -37,6 +42,10 @@ public class TrayService : IDisposable
 
         _notifyIcon.ContextMenuStrip = contextMenu;
         _notifyIcon.MouseClick += OnTrayClick;
+        _notifyIcon.MouseDoubleClick += (s, e) =>
+        {
+            if (e.Button == MouseButtons.Left) ShowWindow();
+        };
     }
 
     private void OnTrayClick(object? sender, MouseEventArgs e)
@@ -49,7 +58,9 @@ public class TrayService : IDisposable
 
     public void ToggleWindow()
     {
-        if (_window.IsVisible && _window.WindowState != WindowState.Minimized)
+        // Microsoft PC Manager behavior: if window is hidden, minimized, OR behind another window, bring it forward.
+        // Only hide to tray if it is already visible AND focused in the foreground.
+        if (_window.IsVisible && _window.WindowState != WindowState.Minimized && _window.IsActive)
         {
             _window.Hide();
         }
@@ -61,12 +72,50 @@ public class TrayService : IDisposable
 
     public void ShowWindow()
     {
-        PositionWindowNearTray();
-        _window.Show();
-        _window.WindowState = WindowState.Normal;
-        _window.Activate();
+        if (_window is MainWindow mw)
+        {
+            if (!mw.HasUserPositioned)
+            {
+                mw.PositionNearTray();
+            }
+            else
+            {
+                mw.ClampToWorkArea();
+            }
+        }
+        else
+        {
+            PositionWindowNearTray();
+        }
+
+        if (!_window.IsVisible)
+        {
+            _window.Show();
+        }
+
+        if (_window.WindowState == WindowState.Minimized)
+        {
+            _window.WindowState = WindowState.Normal;
+        }
+
+        // Bring cleanly to foreground without staying Topmost
+        bool wasTopmost = _window.Topmost;
         _window.Topmost = true;
+        _window.Topmost = wasTopmost;
+
+        var helper = new WindowInteropHelper(_window);
+        if (helper.Handle != IntPtr.Zero)
+        {
+            SetForegroundWindow(helper.Handle);
+        }
+
+        _window.Activate();
         _window.Focus();
+
+        if (_window is MainWindow mainWin && !mainWin.HasUserPositioned)
+        {
+            mainWin.PositionNearTray();
+        }
     }
 
     public void ShowSettings()
@@ -79,17 +128,20 @@ public class TrayService : IDisposable
     {
         var workArea = SystemParameters.WorkArea;
         var width = _window.ActualWidth > 0 ? _window.ActualWidth : (_window.Width > 0 ? _window.Width : 420);
-        var height = _window.ActualHeight > 0 ? _window.ActualHeight : (_window.Height > 0 ? _window.Height : 580);
-        // Position window above taskbar in bottom-right corner with 12px margin
+        var height = _window.ActualHeight > 0 ? _window.ActualHeight : 540;
         _window.Left = workArea.Right - width - 12;
-        _window.Top = workArea.Bottom - height - 12;
+        _window.Top = Math.Max(workArea.Top + 12, workArea.Bottom - height - 12);
     }
 
     private void ExitApp()
     {
+        if (_window is MainWindow mw)
+        {
+            mw.AllowClose = true;
+        }
+        DeviceSettingsStorage.FlushImmediate();
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
-        _viewModel.Engine.Dispose();
         System.Windows.Application.Current.Shutdown();
     }
 
