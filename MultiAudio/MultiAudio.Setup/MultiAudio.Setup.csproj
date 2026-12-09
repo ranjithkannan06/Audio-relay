@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\MultiAudio.App\app.ico</ApplicationIcon>
+    <AssemblyName>MultiAudio-Setup</AssemblyName>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\installer\dist\MultiAudio.exe"
+                      LogicalName="MultiAudio.Payload.MultiAudio.exe"
+                      Condition="Exists('..\..\installer\dist\MultiAudio.exe')" />
+  </ItemGroup>
+
+</Project>

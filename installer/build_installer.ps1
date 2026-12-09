@@ -131,47 +131,84 @@ if (-not $isccPath) {
     }
 }
 
-# 3. Handle missing iscc.exe: print instructions with download link and exit with code 0
+# Check per-user ${env:LOCALAPPDATA}\Programs\Inno Setup 6\iscc.exe
 if (-not $isccPath) {
-    Write-Host "`n[3/4] Inno Setup compiler (iscc.exe) was not found." -ForegroundColor Yellow
-    Write-Host "================================================================================" -ForegroundColor Yellow
-    Write-Host " INNO SETUP 6 COMPILER NOT FOUND" -ForegroundColor Yellow
-    Write-Host "================================================================================" -ForegroundColor Yellow
-    Write-Host "MultiAudio.App single-file binary has been built successfully:"
-    Write-Host "  -> $TargetExe" -ForegroundColor Green
-    Write-Host ""
-    Write-Host "To compile the final installer (MultiAudio-Setup.exe):"
-    Write-Host "1. Download and install Inno Setup 6 from the official JRSoftware site:"
-    Write-Host "   https://jrsoftware.org/isdl.php" -ForegroundColor Cyan
-    Write-Host ""
-    Write-Host "2. Ensure Inno Setup 6 is installed at the default location:"
-    Write-Host "   - ${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe, or"
-    Write-Host "   - ${env:ProgramFiles}\Inno Setup 6\iscc.exe"
-    Write-Host "   (or add the Inno Setup directory to your system PATH)."
-    Write-Host ""
-    Write-Host "3. Re-run this build script:"
-    Write-Host "   powershell -ExecutionPolicy Bypass -File .\installer\build_installer.ps1"
-    Write-Host "================================================================================" -ForegroundColor Yellow
-    Write-Host "Exiting with code 0 as requested."
-    exit 0
+    $pUser = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\iscc.exe"
+    if (Test-Path $pUser) {
+        $isccPath = $pUser
+        Write-Host "Found iscc.exe in LocalAppData: $isccPath" -ForegroundColor Green
+    }
 }
 
-# 4. If iscc.exe is found, compile installer/MultiAudio.iss
-Write-Host "`n[4/4] Compiling installer using $isccPath..." -ForegroundColor Cyan
-
+# 3. Compile installer/Output/MultiAudio-Setup.exe (using Inno Setup 6 if available, otherwise native MultiAudio.Setup)
 if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 }
 
-Write-Host "Executing: & `"$isccPath`" `"/O$OutputDir`" `"/FMultiAudio-Setup`" `"$IssFile`""
-& $isccPath "/O$OutputDir" "/FMultiAudio-Setup" "$IssFile"
+$setupExe = Join-Path $OutputDir "MultiAudio-Setup.exe"
+$RootWinSetupExe = Join-Path $RepoRoot "dist\windows\MultiAudio-Setup.exe"
 
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Inno Setup compilation failed with exit code $LASTEXITCODE"
-    exit $LASTEXITCODE
+if (-not $isccPath) {
+    Write-Host "`n[3/4] Inno Setup compiler (iscc.exe) not found; building standalone native Windows installer (MultiAudio.Setup)..." -ForegroundColor Cyan
+
+    $SetupProjectFile = Join-Path $RepoRoot "MultiAudio\MultiAudio.Setup\MultiAudio.Setup.csproj"
+    if (-not (Test-Path $SetupProjectFile)) {
+        Write-Error "Setup project file not found at: $SetupProjectFile"
+        exit 1
+    }
+
+    Stop-Process -Name "MultiAudio-Setup" -Force -ErrorAction SilentlyContinue
+    $TempSetupDir = Join-Path $OutputDir "_temp_setup"
+    if (Test-Path $TempSetupDir) {
+        Remove-Item -Recurse -Force $TempSetupDir -ErrorAction SilentlyContinue
+    }
+    New-Item -ItemType Directory -Path $TempSetupDir -Force | Out-Null
+
+    try {
+        & dotnet publish "$SetupProjectFile" `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            "-p:PublishSingleFile=true" `
+            "-p:IncludeNativeLibrariesForSelfExtract=true" `
+            "-p:EnableCompressionInSingleFile=true" `
+            -o "$TempSetupDir"
+
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "dotnet publish for MultiAudio.Setup failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+        }
+
+        $builtSetup = Get-ChildItem -Path $TempSetupDir -Filter "*.exe" | Select-Object -First 1
+        if (-not $builtSetup) {
+            Write-Error "Built setup executable not found in $TempSetupDir"
+            exit 1
+        }
+
+        Copy-Item -Path $builtSetup.FullName -Destination $setupExe -Force
+        Copy-Item -Path $builtSetup.FullName -Destination $RootWinSetupExe -Force
+    }
+    finally {
+        if (Test-Path $TempSetupDir) {
+            Remove-Item -Recurse -Force $TempSetupDir -ErrorAction SilentlyContinue
+        }
+    }
+}
+else {
+    Write-Host "`n[4/4] Compiling installer using $isccPath..." -ForegroundColor Cyan
+    Write-Host "Executing: & `"$isccPath`" `"/O$OutputDir`" `"/FMultiAudio-Setup`" `"$IssFile`""
+    & $isccPath "/O$OutputDir" "/FMultiAudio-Setup" "$IssFile"
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Inno Setup compilation failed with exit code $LASTEXITCODE"
+        exit $LASTEXITCODE
+    }
+
+    if (Test-Path $setupExe) {
+        Copy-Item -Path $setupExe -Destination $RootWinSetupExe -Force
+    }
 }
 
-$setupExe = Join-Path $OutputDir "MultiAudio-Setup.exe"
 if (Test-Path $setupExe) {
     $setupItem = Get-Item $setupExe
     Write-Host ""
@@ -179,6 +216,7 @@ if (Test-Path $setupExe) {
     Write-Host " INSTALLER CREATED SUCCESSFULLY!" -ForegroundColor Green
     Write-Host "================================================================================" -ForegroundColor Green
     Write-Host "Installer package: $setupExe" -ForegroundColor Green
+    Write-Host "Mirrored package:  $RootWinSetupExe" -ForegroundColor Green
     Write-Host ("Installer size:    {0:N2} MB" -f ($setupItem.Length / 1MB)) -ForegroundColor Green
     Write-Host "================================================================================" -ForegroundColor Green
     exit 0

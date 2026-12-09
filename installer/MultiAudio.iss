@@ -148,12 +148,45 @@ begin
   end;
 end;
 
-// After copying files: execute driver check
+// Run automatic driver provisioning & check after copying files
+procedure RunAutoDriverInstall();
+var
+  InstallCode: Integer;
+  AppPath: String;
+begin
+  AppPath := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(AppPath) then Exit;
+
+  if ShellExec('runas', AppPath, '--install-driver', ExpandConstant('{app}'), SW_SHOW, ewWaitUntilTerminated, InstallCode) then
+  begin
+    if InstallCode = 3 then
+    begin
+      RestartNeededFlag := True;
+      DriverMissing := False;
+    end
+    else if InstallCode = 0 then
+    begin
+      DriverMissing := False;
+    end
+    else if (InstallCode = 2) and (not WizardSilent) then
+    begin
+      MsgBox('The VB-CABLE driver installation did not finish (exit code 2).' + #13#10 +
+             'Setup will finish and allow you to retry on the next step or inside MultiAudio.',
+             mbInformation, MB_OK);
+    end;
+  end;
+end;
+
+// After copying files: automatically check and install/download VB-CABLE when missing
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
     CheckDriverStatus();
+    if DriverMissing then
+    begin
+      RunAutoDriverInstall();
+    end;
   end;
 end;
 

@@ -11,6 +11,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MultiAudio.Tests", "MultiAu
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MultiAudio.Bench", "MultiAudio.Bench\MultiAudio.Bench.csproj", "{2EB2039B-5104-405D-96F5-01579AC4F0B6}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MultiAudio.Setup", "MultiAudio.Setup\MultiAudio.Setup.csproj", "{5C087023-6B5C-4AD8-AB78-6B07E86309B5}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -36,5 +38,9 @@ Global
 		{2EB2039B-5104-405D-96F5-01579AC4F0B6}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2EB2039B-5104-405D-96F5-01579AC4F0B6}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{2EB2039B-5104-405D-96F5-01579AC4F0B6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5C087023-6B5C-4AD8-AB78-6B07E86309B5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5C087023-6B5C-4AD8-AB78-6B07E86309B5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5C087023-6B5C-4AD8-AB78-6B07E86309B5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5C087023-6B5C-4AD8-AB78-6B07E86309B5}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

@@ -22,6 +22,11 @@ public static class DriverSetup
 {
     public const string VbCableDownloadUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip";
     public const string VbCableWebsiteUrl = "https://vb-audio.com/Cable/";
+    private static readonly string[] VbCableFallbackDownloadUrls =
+    {
+        VbCableDownloadUrl,
+        "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip"
+    };
 
     /// <summary>
     /// Detects whether virtual render (CABLE Input / MultiCaster) and capture (CABLE Output / MultiCaster Output) endpoints exist.
@@ -108,19 +113,41 @@ public static class DriverSetup
                 }
                 else
                 {
-                    // Fall back to HTTPS download only if completely missing locally
+                    // Fall back to HTTPS download if no embedded or local driver pack is available
+                    bool downloaded = false;
                     try
                     {
-                        using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-                        using var response = httpClient.GetAsync(VbCableDownloadUrl).GetAwaiter().GetResult();
-                        response.EnsureSuccessStatusCode();
+                        using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+                        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("MultiAudio-Setup/1.0");
 
-                        using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                        response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                        foreach (string url in VbCableFallbackDownloadUrls)
+                        {
+                            try
+                            {
+                                using var response = httpClient.GetAsync(url).GetAwaiter().GetResult();
+                                if (!response.IsSuccessStatusCode)
+                                {
+                                    continue;
+                                }
+
+                                using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                                response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                                downloaded = true;
+                                break;
+                            }
+                            catch (Exception innerEx)
+                            {
+                                Debug.WriteLine($"[DriverSetup] Download attempt from {url} failed: {innerEx.Message}");
+                            }
+                        }
                     }
                     catch (Exception ex)
                     {
                         Debug.WriteLine($"[DriverSetup] Download failed: {ex.Message}");
+                    }
+
+                    if (!downloaded)
+                    {
                         OpenWebsiteFallback();
                         return DriverInstallResult.Failed;
                     }
