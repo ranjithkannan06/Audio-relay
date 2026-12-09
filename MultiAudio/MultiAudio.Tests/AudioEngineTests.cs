@@ -93,4 +93,90 @@ public class AudioEngineTests
 
         engine.Stop();
     }
+
+    [TestMethod]
+    public void TestAudioEngine_CrossApartmentRefreshDoesNotThrow()
+    {
+        AudioEngine? engine = null;
+        Exception? staException = null;
+
+        // Mirror WPF Main(): create and start AudioEngine on an STA thread.
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                engine = new AudioEngine();
+                engine.Start();
+            }
+            catch (Exception ex)
+            {
+                staException = ex;
+            }
+        });
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.Start();
+        staThread.Join();
+
+        Assert.IsNull(staException, $"STA startup threw: {staException}");
+        Assert.IsNotNull(engine);
+
+        try
+        {
+            // Invoke RefreshDevices from multiple MTA worker threads concurrently.
+            var tasks = new System.Threading.Tasks.Task[6];
+            for (int i = 0; i < tasks.Length; i++)
+            {
+                tasks[i] = System.Threading.Tasks.Task.Run(() => engine.RefreshDevices());
+            }
+            System.Threading.Tasks.Task.WaitAll(tasks);
+
+            var devices = engine.GetDevices();
+            Assert.IsNotNull(devices);
+        }
+        finally
+        {
+            engine.Dispose();
+        }
+    }
+
+    [TestMethod]
+    public void TestAudioEngine_OwnRenderSessionIsUnmutedAndExtensibleFloatDetected()
+    {
+        var stdFloat = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+        var extFloat = new NAudio.Wave.WaveFormatExtensible(48000, 32, 2);
+        var pcm16 = new NAudio.Wave.WaveFormat(48000, 16, 2);
+
+        Assert.IsTrue(AudioFormatHelper.IsFloatFormat(stdFloat));
+        Assert.IsTrue(AudioFormatHelper.IsFloatFormat(extFloat));
+        Assert.IsFalse(AudioFormatHelper.IsFloatFormat(pcm16));
+
+        using var engine = new AudioEngine();
+        engine.Start();
+        Thread.Sleep(300);
+
+        int pid = Environment.ProcessId;
+        using var enumerator = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+        foreach (var ep in enumerator.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.DeviceState.Active))
+        {
+            try
+            {
+                var sessions = ep.AudioSessionManager?.Sessions;
+                if (sessions == null) continue;
+                for (int i = 0; i < sessions.Count; i++)
+                {
+                    var s = sessions[i];
+                    if (s.GetProcessID == pid && s.SimpleAudioVolume != null)
+                    {
+                        Assert.IsFalse(s.SimpleAudioVolume.Mute, $"MultiAudio own session should never stay muted on {ep.FriendlyName}.");
+                    }
+                }
+            }
+            finally
+            {
+                try { ep.Dispose(); } catch { }
+            }
+        }
+
+        engine.Stop();
+    }
 }

@@ -18,6 +18,7 @@ public partial class App : WpfApplication
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        RegisterGlobalExceptionHandlers();
         base.OnStartup(e);
 
         // Real-Time Hygiene: Configure GC for sustained low latency audio processing
@@ -130,9 +131,52 @@ public partial class App : WpfApplication
         }
         catch (Exception ex)
         {
+            LogUnhandledException("App.OnStartup", ex);
             System.Windows.MessageBox.Show($"Error during MultiAudio initialization:\n\n{ex.GetBaseException().Message}\n\nDetails:\n{ex}", "MultiAudio Error", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += (_, args) =>
+        {
+            LogUnhandledException("DispatcherUnhandledException", args.Exception);
+            // Keep audio routing alive if UI window is initialized and exception is recoverable.
+            if (MainWindow != null)
+            {
+                args.Handled = true;
+            }
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+            {
+                LogUnhandledException("AppDomain.UnhandledException", ex);
+            }
+        };
+
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogUnhandledException("TaskScheduler.UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
+    }
+
+    internal static void LogUnhandledException(string source, Exception ex)
+    {
+        try
+        {
+            string logDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "MultiAudio");
+            Directory.CreateDirectory(logDir);
+            string logPath = Path.Combine(logDir, "crash.log");
+            string entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{source}] {ex.GetBaseException().GetType().FullName}: {ex.GetBaseException().Message}{Environment.NewLine}{ex}{Environment.NewLine}---{Environment.NewLine}";
+            File.AppendAllText(logPath, entry);
+        }
+        catch { }
     }
 
     protected override void OnExit(ExitEventArgs e)

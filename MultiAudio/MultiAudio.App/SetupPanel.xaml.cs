@@ -48,13 +48,20 @@ public partial class SetupPanel : UserControl
 
     private async void OnInstallDriverClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is MainViewModel vm)
+        try
         {
-            vm.InstallDriverCommand.Execute(null);
+            if (DataContext is MainViewModel vm)
+            {
+                vm.InstallDriverCommand.Execute(null);
+            }
+            else
+            {
+                await Task.Run(() => DriverSetup.InstallDriver());
+            }
         }
-        else
+        catch (Exception ex)
         {
-            await Task.Run(() => DriverSetup.InstallDriver());
+            App.LogUnhandledException("SetupPanel.OnInstallDriverClick", ex);
         }
     }
 

@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -33,6 +35,10 @@ public class MainViewModel : ViewModelBase
     private bool _syncingMasterFromEngine;
     private float _masterVolume;
     private bool _masterMuted;
+    private int _refreshInProgress;
+    private int _driverInstallInProgress;
+    private bool _hasOfferedAutoDriverInstall;
+    private readonly ConcurrentDictionary<string, DeviceItemViewModel> _deviceLookup = new(StringComparer.OrdinalIgnoreCase);
 
     public IAudioEngine Engine => _engine;
 
@@ -429,6 +435,7 @@ public class MainViewModel : ViewModelBase
         {
             if (!activeIds.Contains(Devices[i].Id))
             {
+                _deviceLookup.TryRemove(Devices[i].Id, out _);
                 Devices.RemoveAt(i);
             }
         }
@@ -439,6 +446,7 @@ public class MainViewModel : ViewModelBase
             if (existing != null)
             {
                 existing.UpdateFrom(item);
+                _deviceLookup[existing.Id] = existing;
                 continue;
             }
 
@@ -468,7 +476,9 @@ public class MainViewModel : ViewModelBase
                 storage.Save();
             }
 
-            Devices.Add(new DeviceItemViewModel(item, _engine));
+            var addedVm = new DeviceItemViewModel(item, _engine);
+            _deviceLookup[addedVm.Id] = addedVm;
+            Devices.Add(addedVm);
         }
     }
 
@@ -508,60 +518,117 @@ public class MainViewModel : ViewModelBase
         {
             IsSetupPanelExpanded = true;
         }
+
+        if ((!result.CableInputPresent || !result.CableOutputPresent) &&
+            !_hasOfferedAutoDriverInstall &&
+            Volatile.Read(ref _driverInstallInProgress) == 0 &&
+            _isWindowVisible &&
+            WpfApplication.Current?.MainWindow is { IsVisible: true } mainWindow)
+        {
+            _hasOfferedAutoDriverInstall = true;
+            mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var answer = WpfMessageBox.Show(
+                    "MultiCaster Virtual Audio Driver (VB-CABLE) is required and not installed on this PC.\n\nDownload/extract and install VB-CABLE automatically now?",
+                    "MultiAudio Driver Setup",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (answer == MessageBoxResult.Yes)
+                {
+                    InstallDriver();
+                }
+            }));
+        }
     }
 
     private async void MakeCableInputDefault()
     {
-        bool success = await Task.Run(() => DefaultDeviceSwitcher.MakeCableInputDefault());
-        await Task.Run(() => _engine.RefreshDevices());
-        LoadDevices();
-        await RunSetupChecksAsync();
-        if (!success)
+        try
         {
-            WpfMessageBox.Show("Could not set MultiCaster (CABLE Input) as default device automatically. Windows Sound Settings has been opened for manual selection.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            bool success = await Task.Run(() => DefaultDeviceSwitcher.MakeCableInputDefault());
+            await Task.Run(() => _engine.RefreshDevices());
+            LoadDevices();
+            await RunSetupChecksAsync();
+            if (!success)
+            {
+                WpfMessageBox.Show("Could not set MultiCaster (CABLE Input) as default device automatically. Windows Sound Settings has been opened for manual selection.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogUnhandledException("MainViewModel.MakeCableInputDefault", ex);
         }
     }
 
     private async void RestorePreviousDefault()
     {
-        bool success = await Task.Run(() => DefaultDeviceSwitcher.RestorePreviousDefault());
-        await RunSetupChecksAsync();
-        if (!success)
+        try
         {
-            WpfMessageBox.Show("No previous default audio device was saved or the device is no longer available.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            bool success = await Task.Run(() => DefaultDeviceSwitcher.RestorePreviousDefault());
+            await RunSetupChecksAsync();
+            if (!success)
+            {
+                WpfMessageBox.Show("No previous default audio device was saved or the device is no longer available.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogUnhandledException("MainViewModel.RestorePreviousDefault", ex);
         }
     }
 
     private async void RenameEndpoints()
     {
-        bool ok = await Task.Run(() => EndpointRenamer.RenameEndpointsElevated());
-        await Task.Run(() => _engine.RefreshDevices());
-        LoadDevices();
-        await RunSetupChecksAsync();
-        if (ok)
+        try
         {
-            WpfMessageBox.Show("Virtual cable endpoint renamed to MultiCaster.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            bool ok = await Task.Run(() => EndpointRenamer.RenameEndpointsElevated());
+            await Task.Run(() => _engine.RefreshDevices());
+            LoadDevices();
+            await RunSetupChecksAsync();
+            if (ok)
+            {
+                WpfMessageBox.Show("Virtual cable endpoint renamed to MultiCaster.", "MultiAudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogUnhandledException("MainViewModel.RenameEndpoints", ex);
         }
     }
 
     private async void InstallDriver()
     {
-        var result = await Task.Run(() => DriverSetup.InstallDriver());
-        await Task.Run(() => _engine.RefreshDevices());
-        LoadDevices();
-        await RunSetupChecksAsync();
+        if (Interlocked.CompareExchange(ref _driverInstallInProgress, 1, 0) != 0)
+            return;
 
-        if (result == DriverInstallResult.Success)
+        try
         {
-            WpfMessageBox.Show("MultiCaster virtual audio driver installed and activated!", "MultiAudio Setup", MessageBoxButton.OK, MessageBoxImage.Information);
+            var result = await Task.Run(() => DriverSetup.InstallDriver());
+            await Task.Run(() => _engine.RefreshDevices());
+            LoadDevices();
+            await RunSetupChecksAsync();
+
+            if (result == DriverInstallResult.Success)
+            {
+                WpfMessageBox.Show("MultiCaster virtual audio driver installed and activated!", "MultiAudio Setup", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else if (result == DriverInstallResult.RestartRequired)
+            {
+                WpfMessageBox.Show("Driver was installed, but Windows requires a system restart before the virtual audio endpoints become active.", "System Restart Required", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                WpfMessageBox.Show("Could not complete driver installation. Please make sure you accepted the administrator prompt and have internet access if downloading VB-CABLE.", "MultiAudio Driver Setup", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
-        else if (result == DriverInstallResult.RestartRequired)
+        catch (Exception ex)
         {
-            WpfMessageBox.Show("Driver was installed, but Windows requires a system restart before the virtual audio endpoints become active.", "System Restart Required", MessageBoxButton.OK, MessageBoxImage.Information);
+            App.LogUnhandledException("MainViewModel.InstallDriver", ex);
         }
-        else
+        finally
         {
-            WpfMessageBox.Show("Could not complete driver installation. Please make sure you accepted the administrator prompt.", "MultiAudio Driver Setup", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Interlocked.Exchange(ref _driverInstallInProgress, 0);
         }
     }
 
@@ -583,9 +650,23 @@ public class MainViewModel : ViewModelBase
 
     private async void RefreshDevices()
     {
-        await Task.Run(() => _engine.RefreshDevices());
-        LoadDevices();
-        await RunSetupChecksAsync();
+        if (Interlocked.CompareExchange(ref _refreshInProgress, 1, 0) != 0)
+            return;
+
+        try
+        {
+            await Task.Run(() => _engine.RefreshDevices());
+            LoadDevices();
+            await RunSetupChecksAsync();
+        }
+        catch (Exception ex)
+        {
+            App.LogUnhandledException("MainViewModel.RefreshDevices", ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _refreshInProgress, 0);
+        }
     }
 
     private void OnDefaultDeviceChanged(bool isDefault)
@@ -632,9 +713,8 @@ public class MainViewModel : ViewModelBase
     private void OnDeviceLevelsUpdated(string deviceId, float peak, float rms)
     {
         if (!_isWindowVisible) return;
-        // Thread-safe update into pending buffers (non-blocking)
-        var dev = Devices.FirstOrDefault(d => d.Id == deviceId);
-        if (dev != null)
+        // Thread-safe lookup from snapshot dictionary (never enumerate ObservableCollection from WASAPI thread).
+        if (_deviceLookup.TryGetValue(deviceId, out var dev))
         {
             dev.UpdatePendingLevels(peak, rms);
             if (rms > 0.001f && !_checkSignalReceived)
