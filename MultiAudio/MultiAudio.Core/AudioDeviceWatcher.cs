@@ -33,7 +33,9 @@ public class AudioDeviceWatcher : IMMNotificationClient
                 return;
             }
 
-            MMDevice defaultDevice = _enumerator.GetDevice(defaultDeviceId);
+            // Use a callback-thread enumerator so COM RCWs never cross STA/MTA apartments.
+            using var localEnumerator = new MMDeviceEnumerator();
+            using MMDevice defaultDevice = localEnumerator.GetDevice(defaultDeviceId);
             bool isCableInput = AudioFiltering.IsCableInput(defaultDevice.FriendlyName);
             _onDefaultDeviceChanged(isCableInput);
         }

@@ -180,9 +180,23 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
     {
         lock (_controlLock)
         {
+            if (_isDisposed) return;
+
             try
             {
-                _mixFormat = _device.AudioClient.MixFormat;
+                // Acquire a fresh thread-local MMDevice so AudioClient / WasapiOut never cross COM apartments.
+                MMDevice streamDevice = _device;
+                try
+                {
+                    using var enumerator = new MMDeviceEnumerator();
+                    streamDevice = enumerator.GetDevice(Info.Id);
+                }
+                catch
+                {
+                    // Fall back to existing device reference if endpoint lookup fails in synthetic test hosts.
+                }
+
+                _mixFormat = streamDevice.AudioClient.MixFormat;
                 Info.SampleRate = _mixFormat.SampleRate;
                 Info.Channels = _mixFormat.Channels;
                 Info.BitsPerSample = _mixFormat.BitsPerSample;
@@ -201,10 +215,22 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
                 _ringBuffer.TargetRetainSamples = seedSamples;
                 _latencyServo.Reset();
 
-                _wasapiOut?.Dispose();
+                try { _wasapiOut?.Stop(); } catch { }
+                try { _wasapiOut?.Dispose(); } catch { }
+                _wasapiOut = null;
+
+                if (!ReferenceEquals(_device, streamDevice))
+                {
+                    try { _device?.Dispose(); } catch { }
+                    _device = streamDevice;
+                }
+
                 _wasapiOut = new WasapiOut(_device, AudioClientShareMode.Shared, useEventSync: true, latency: latencyMs);
                 _wasapiOut.Init(this);
                 _wasapiOut.Play();
+
+                // Ensure Windows per-app Volume Mixer never silently mutes MultiAudio's render session.
+                EnsureOwnSessionUnmuted(_device);
 
                 SetStreamingState(Info.Enabled ? DeviceStreamingState.Playing : DeviceStreamingState.Gated, null);
             }
@@ -222,6 +248,11 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
         if (!active)
         {
             _ringBuffer.Clear();
+            _fadeMode = FadeMode.None;
+            if (Info.State == DeviceStreamingState.Playing)
+            {
+                SetStreamingState(DeviceStreamingState.Gated, null);
+            }
         }
         else
         {
@@ -234,6 +265,17 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             int seedSamples = (int)Math.Round((desiredMs * _sourceSampleRate / 1000.0) * 2);
             _ringBuffer.PreseedSilence(seedSamples);
             _ringBuffer.TargetRetainSamples = seedSamples;
+
+            if (Info.Enabled)
+            {
+                _fadePos = 0;
+                _fadeMode = FadeMode.FadingIn;
+                SetStreamingState(DeviceStreamingState.Playing, null);
+            }
+            else
+            {
+                SetStreamingState(DeviceStreamingState.Gated, null);
+            }
         }
     }
 
@@ -615,12 +657,43 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
         }
     }
 
+    private static void EnsureOwnSessionUnmuted(MMDevice device)
+    {
+        try
+        {
+            int currentPid = Environment.ProcessId;
+            var sessions = device.AudioSessionManager?.Sessions;
+            if (sessions == null) return;
+
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                var session = sessions[i];
+                try
+                {
+                    if (session.GetProcessID == currentPid && session.SimpleAudioVolume != null)
+                    {
+                        if (session.SimpleAudioVolume.Mute)
+                        {
+                            session.SimpleAudioVolume.Mute = false;
+                        }
+                        if (session.SimpleAudioVolume.Volume < 0.999f)
+                        {
+                            session.SimpleAudioVolume.Volume = 1.0f;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
     private static void ConvertFloatToFormat(float[] samples, byte[] destination, int offset, int frames, int channels, WaveFormat format)
     {
         int totalSamples = frames * channels;
         int bits = format.BitsPerSample;
 
-        if (format.Encoding == WaveFormatEncoding.IeeeFloat)
+        if (AudioFormatHelper.IsFloatFormat(format))
         {
             Buffer.BlockCopy(samples, 0, destination, offset, totalSamples * sizeof(float));
         }
@@ -722,12 +795,23 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
     {
         lock (_controlLock)
         {
+            if (_isDisposed)
+            {
+                try { device.Dispose(); } catch { }
+                return;
+            }
+
+            try
+            {
+                Info.Name = device.FriendlyName;
+            }
+            catch { }
+
             if (_device != null && !ReferenceEquals(_device, device))
             {
                 try { _device.Dispose(); } catch { }
             }
             _device = device;
-            Info.Name = device.FriendlyName;
             InitializeStream(profile);
             if (Info.Enabled)
             {

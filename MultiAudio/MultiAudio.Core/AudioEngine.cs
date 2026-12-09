@@ -18,6 +18,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
     private WasapiCapture? _capture;
     private MMDevice? _captureDevice;
+    private string? _captureDeviceId;
     private bool _captureMmcssRegistered;
     private MmcssHelper.MmcssScope? _captureMmcssScope;
     private System.Threading.Timer? _diagnosticsTimer;
@@ -45,21 +46,61 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
     public Action? RequestAssertDefaultDevice { get; set; }
 
     private readonly List<DateTime> _manualSwitchTimes = new();
+    private readonly object _timerLock = new();
+    private readonly object _cableInputLock = new();
     private System.Threading.Timer? _reassertTimer;
     private System.Threading.Timer? _refreshDebounceTimer;
     private MMDevice? _cableInputRenderDevice;
     private AudioEndpointVolumeNotificationDelegate? _cableInputVolumeHandler;
 
+    private volatile bool _updatingCableEndpointVolume;
+
     public float MasterVolume
     {
         get => _masterVolume;
-        set => _masterVolume = Math.Clamp(value, 0.0f, 1.0f);
+        set
+        {
+            float clamped = Math.Clamp(value, 0.0f, 1.0f);
+            _masterVolume = clamped;
+            SyncCableEndpointVolume(clamped, _masterMuted);
+        }
     }
 
     public bool MasterMuted
     {
         get => _masterMuted;
-        set => _masterMuted = value;
+        set
+        {
+            _masterMuted = value;
+            SyncCableEndpointVolume(_masterVolume, value);
+        }
+    }
+
+    private void SyncCableEndpointVolume(float volume, bool muted)
+    {
+        if (_updatingCableEndpointVolume) return;
+        lock (_cableInputLock)
+        {
+            if (_cableInputRenderDevice == null || _isDisposed) return;
+            _updatingCableEndpointVolume = true;
+            try
+            {
+                var epVol = _cableInputRenderDevice.AudioEndpointVolume;
+                if (Math.Abs(epVol.MasterVolumeLevelScalar - volume) > 0.005f)
+                {
+                    epVol.MasterVolumeLevelScalar = volume;
+                }
+                if (epVol.Mute != muted)
+                {
+                    epVol.Mute = muted;
+                }
+            }
+            catch { }
+            finally
+            {
+                _updatingCableEndpointVolume = false;
+            }
+        }
     }
 
     public BufferProfile Profile
@@ -143,34 +184,52 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
     {
         try
         {
-            using var defaultRender = _deviceEnumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            using var enumerator = new MMDeviceEnumerator();
+            using var defaultRender = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             IsCableInputDefault = defaultRender != null && AudioFiltering.IsCableInput(defaultRender.FriendlyName);
 
             // Hook CABLE / MultiCaster Input volume callback for hardware volume keys
-            if (_cableInputRenderDevice == null)
+            lock (_cableInputLock)
             {
-                var endpoints = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
-                foreach (var ep in endpoints)
+                if (_cableInputRenderDevice == null && !_isDisposed)
                 {
-                    if (_cableInputRenderDevice == null && AudioFiltering.IsCableInput(ep.FriendlyName))
+                    var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+                    foreach (var ep in endpoints)
                     {
-                        _cableInputRenderDevice = ep;
-                        _cableInputVolumeHandler = (data) =>
+                        bool matched = false;
+                        try
                         {
-                            float newVol = Math.Clamp(data.MasterVolume, 0.0f, 1.0f);
-                            bool newMute = data.Muted;
-                            if (Math.Abs(_masterVolume - newVol) > 0.001f || _masterMuted != newMute)
+                            if (_cableInputRenderDevice == null && AudioFiltering.IsCableInput(ep.FriendlyName))
                             {
-                                _masterVolume = newVol;
-                                _masterMuted = newMute;
-                                MasterVolumeChanged?.Invoke(_masterVolume, _masterMuted);
+                                matched = true;
+                                _cableInputRenderDevice = ep;
+                                _cableInputVolumeHandler = (data) =>
+                                {
+                                    if (_updatingCableEndpointVolume) return;
+                                    float newVol = Math.Clamp(data.MasterVolume, 0.0f, 1.0f);
+                                    bool newMute = data.Muted;
+                                    if (Math.Abs(_masterVolume - newVol) > 0.001f || _masterMuted != newMute)
+                                    {
+                                        _masterVolume = newVol;
+                                        _masterMuted = newMute;
+                                        MasterVolumeChanged?.Invoke(_masterVolume, _masterMuted);
+                                    }
+                                };
+                                _cableInputRenderDevice.AudioEndpointVolume.OnVolumeNotification += _cableInputVolumeHandler;
                             }
-                        };
-                        _cableInputRenderDevice.AudioEndpointVolume.OnVolumeNotification += _cableInputVolumeHandler;
-                    }
-                    else
-                    {
-                        ep.Dispose();
+                        }
+                        catch
+                        {
+                            if (matched)
+                            {
+                                _cableInputRenderDevice = null;
+                            }
+                        }
+
+                        if (!matched)
+                        {
+                            try { ep.Dispose(); } catch { }
+                        }
                     }
                 }
             }
@@ -202,14 +261,17 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                 }
                 else if (KeepMultiCasterAsDefault)
                 {
-                    _reassertTimer?.Dispose();
-                    _reassertTimer = new System.Threading.Timer(_ =>
+                    lock (_timerLock)
                     {
-                        if (KeepMultiCasterAsDefault && !IsCableInputDefault)
+                        _reassertTimer?.Dispose();
+                        _reassertTimer = new System.Threading.Timer(_ =>
                         {
-                            RequestAssertDefaultDevice?.Invoke();
-                        }
-                    }, null, 1000, Timeout.Infinite);
+                            if (!_isDisposed && KeepMultiCasterAsDefault && !IsCableInputDefault)
+                            {
+                                RequestAssertDefaultDevice?.Invoke();
+                            }
+                        }, null, 1000, Timeout.Infinite);
+                    }
                 }
             }
             else
@@ -217,22 +279,12 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                 ManualOverrideNotice = null;
             }
 
-            // If default changed away from CABLE Input, smoothly gate all outputs
-            // If default changed to CABLE Input, restore enabled outputs
+            // Gate/resume routing without clobbering user per-device Enabled settings.
             lock (_engineLock)
             {
                 foreach (var pipeline in _pipelines.Values)
                 {
                     pipeline.SetRoutingActive(isCableInput);
-                    if (!isCableInput)
-                    {
-                        pipeline.SetEnabled(false);
-                    }
-                    else
-                    {
-                        // Restore pipeline's configured enabled state
-                        pipeline.SetEnabled(pipeline.Info.Enabled);
-                    }
                 }
             }
         }
@@ -243,15 +295,19 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         if (_isDisposed) return;
 
         // Debounce bursty COM MMDevice plug/unplug notifications (e.g. Bluetooth spin-up bursts)
-        _refreshDebounceTimer?.Dispose();
-        _refreshDebounceTimer = new System.Threading.Timer(_ =>
+        lock (_timerLock)
         {
-            if (!_isDisposed && _isStarted)
+            if (_isDisposed) return;
+            _refreshDebounceTimer?.Dispose();
+            _refreshDebounceTimer = new System.Threading.Timer(_ =>
             {
-                RefreshDevices();
-                DevicesListChanged?.Invoke();
-            }
-        }, null, 150, Timeout.Infinite);
+                if (!_isDisposed && _isStarted)
+                {
+                    RefreshDevices();
+                    DevicesListChanged?.Invoke();
+                }
+            }, null, 150, Timeout.Infinite);
+        }
     }
 
     private void InitializeCapture()
@@ -260,20 +316,32 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
         try
         {
-            var captureEndpoints = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            using var enumerator = new MMDeviceEnumerator();
+            var captureEndpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
             MMDevice? matchedCapture = null;
+            string? matchedId = null;
+
             foreach (var ep in captureEndpoints)
             {
-                if (matchedCapture == null && AudioFiltering.IsCableOutput(ep.FriendlyName))
+                bool matched = false;
+                try
                 {
-                    matchedCapture = ep;
+                    if (matchedCapture == null && AudioFiltering.IsCableOutput(ep.FriendlyName))
+                    {
+                        matchedCapture = ep;
+                        matchedId = ep.ID;
+                        matched = true;
+                    }
                 }
-                else
+                catch { }
+
+                if (!matched)
                 {
-                    ep.Dispose();
+                    try { ep.Dispose(); } catch { }
                 }
             }
             _captureDevice = matchedCapture;
+            _captureDeviceId = matchedId;
 
             if (_captureDevice == null)
             {
@@ -295,6 +363,9 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         }
         catch
         {
+            _captureDeviceId = null;
+            try { _captureDevice?.Dispose(); } catch { }
+            _captureDevice = null;
             IsCableDevicesFound = false;
         }
     }
@@ -314,6 +385,10 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
             _capture = null;
         }
 
+        _captureDeviceId = null;
+        try { _captureDevice?.Dispose(); } catch { }
+        _captureDevice = null;
+
         _captureMmcssScope?.Dispose();
         _captureMmcssScope = null;
         _captureMmcssRegistered = false;
@@ -321,11 +396,20 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
     private void OnCaptureRecordingStopped(object? sender, StoppedEventArgs e)
     {
-        if (_isStarted && !_isDisposed)
+        if (!_isStarted || _isDisposed) return;
+
+        // Defer capture recovery off the dying WASAPI capture callback thread.
+        System.Threading.Tasks.Task.Run(async () =>
         {
-            // If capture failed unexpectedly, retry opening
-            InitializeCapture();
-        }
+            await System.Threading.Tasks.Task.Delay(250).ConfigureAwait(false);
+            lock (_engineLock)
+            {
+                if (_isStarted && !_isDisposed && _capture == null)
+                {
+                    InitializeCapture();
+                }
+            }
+        });
     }
 
     private void OnCaptureDataAvailable(object? sender, WaveInEventArgs e)
@@ -432,30 +516,44 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
     {
         lock (_engineLock)
         {
+            if (_isDisposed) return;
+
             CheckDefaultDevice();
 
+            using var enumerator = new MMDeviceEnumerator();
             MMDeviceCollection renderEndpoints;
             try
             {
-                renderEndpoints = _deviceEnumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+                renderEndpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
             }
             catch
             {
                 return;
             }
 
-            string? captureId = _captureDevice?.ID;
+            // Use cached capture endpoint ID instead of dereferencing _captureDevice across COM apartments.
+            string? captureId = _captureDeviceId;
             var activeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var device in renderEndpoints)
             {
-                string id = device.ID;
-                string name = device.FriendlyName;
+                string id;
+                string name;
+                try
+                {
+                    id = device.ID;
+                    name = device.FriendlyName;
+                }
+                catch
+                {
+                    try { device.Dispose(); } catch { }
+                    continue;
+                }
 
                 // Filtering: exclude virtual loopback cables and capture device
                 if (AudioFiltering.ShouldExcludeEndpoint(name, id, captureId))
                 {
-                    device.Dispose();
+                    try { device.Dispose(); } catch { }
                     continue;
                 }
 
@@ -473,7 +571,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                     }
                     else
                     {
-                        device.Dispose();
+                        try { device.Dispose(); } catch { }
                     }
                 }
                 else
@@ -503,7 +601,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                     }
                     catch
                     {
-                        device.Dispose();
+                        try { device.Dispose(); } catch { }
                     }
                 }
             }
@@ -632,22 +730,28 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
             if (_isDisposed) return;
             _isDisposed = true;
 
-            _reassertTimer?.Dispose();
-            _reassertTimer = null;
-
-            _refreshDebounceTimer?.Dispose();
-            _refreshDebounceTimer = null;
-
-            if (_cableInputRenderDevice != null && _cableInputVolumeHandler != null)
+            lock (_timerLock)
             {
-                try
-                {
-                    _cableInputRenderDevice.AudioEndpointVolume.OnVolumeNotification -= _cableInputVolumeHandler;
-                }
-                catch { }
+                _reassertTimer?.Dispose();
+                _reassertTimer = null;
+
+                _refreshDebounceTimer?.Dispose();
+                _refreshDebounceTimer = null;
             }
-            try { _cableInputRenderDevice?.Dispose(); } catch { }
-            _cableInputRenderDevice = null;
+
+            lock (_cableInputLock)
+            {
+                if (_cableInputRenderDevice != null && _cableInputVolumeHandler != null)
+                {
+                    try
+                    {
+                        _cableInputRenderDevice.AudioEndpointVolume.OnVolumeNotification -= _cableInputVolumeHandler;
+                    }
+                    catch { }
+                }
+                try { _cableInputRenderDevice?.Dispose(); } catch { }
+                _cableInputRenderDevice = null;
+            }
 
             Stop();
             try { _captureDevice?.Dispose(); } catch { }
