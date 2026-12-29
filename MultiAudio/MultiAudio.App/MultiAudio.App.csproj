@@ -27,7 +27,7 @@
 
   <ItemGroup>
     <Resource Include="app.ico" />
-    <EmbeddedResource Include="Resources\VBCABLE_Driver_Pack.zip" Condition="Exists('Resources\VBCABLE_Driver_Pack.zip')" />
+    <EmbeddedResource Include="Resources\VBCABLE_Driver_Pack.zip" Condition="'$(BundleDriver)' != 'false' and Exists('Resources\VBCABLE_Driver_Pack.zip')" />
   </ItemGroup>
 
 </Project>

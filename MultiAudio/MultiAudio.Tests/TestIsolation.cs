@@ -22,7 +22,7 @@ public sealed class TestIsolation
         DeviceSettingsStorage.FlushImmediate();
         Registry.CurrentUser.DeleteSubKey(@"Software\MultiAudioTests-" + Id, false);
         var file = Path.Combine(DeviceSettingsStorage.SettingsDir, "settings.json");
-        File.Delete(file);
+        if (File.Exists(file)) File.Delete(file);
         if (Directory.Exists(DeviceSettingsStorage.SettingsDir))
             Directory.Delete(DeviceSettingsStorage.SettingsDir);
     }

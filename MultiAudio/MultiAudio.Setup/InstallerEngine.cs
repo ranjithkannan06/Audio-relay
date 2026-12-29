@@ -60,9 +60,11 @@ public static class InstallerEngine
             {
                 reportProgress("Checking virtual audio driver (VB-CABLE)...");
                 int checkExit = RunProcess(InstalledExePath, "--check-driver", InstallDirectory, hidden: true);
-                if (checkExit != 0)
+                if (checkExit != 0 && checkExit != 1)
+                    throw new InvalidOperationException("MultiAudio was installed, but the VB-CABLE check failed or timed out. Retry or finish driver setup in the app.");
+                if (checkExit == 1)
                 {
-                    reportProgress("Downloading/extracting and installing VB-CABLE virtual audio driver...");
+                    reportProgress("Preparing VB-CABLE. Follow the prompts in the driver window.");
                     int driverExit = RunProcess(InstalledExePath, "--install-driver", InstallDirectory, hidden: false);
                     if (driverExit == 3)
                     {
@@ -86,7 +88,7 @@ public static class InstallerEngine
 
             return restartRequired
                 ? new InstallOutcome(true, true, "MultiAudio is installed and VB-CABLE was set up. Please restart Windows to activate the audio driver.")
-                : new InstallOutcome(true, false, "MultiAudio has been installed cleanly into Windows and is ready to use.");
+                : new InstallOutcome(true, false, "MultiAudio is installed. Open it from the Start menu.");
         });
     }
 
@@ -358,7 +360,12 @@ public static class InstallerEngine
                 UseShellExecute = !hidden
             });
             if (proc == null) return -1;
-            proc.WaitForExit();
+            if (hidden && !proc.WaitForExit(45000))
+            {
+                try { proc.Kill(); } catch (InvalidOperationException) { }
+                return -1;
+            }
+            if (!hidden) proc.WaitForExit();
             return proc.ExitCode;
         }
         catch

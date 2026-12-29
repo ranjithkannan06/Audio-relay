@@ -14,6 +14,13 @@ public partial class InstallerWindow : Window
     {
         InitializeComponent();
         _uninstallMode = uninstallMode;
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
+        Height = Math.Min(uninstallMode ? 440 : Height, SystemParameters.WorkArea.Height - 16);
+        SourceInitialized += (_, _) =>
+        {
+            int dark = 1;
+            DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
+        };
 
         InstallPathText.Text = InstallerEngine.InstallDirectory;
         if (_uninstallMode)
@@ -21,13 +28,19 @@ public partial class InstallerWindow : Window
             Title = "Uninstall MultiAudio";
             TitleText.Text = "Uninstall MultiAudio";
             SubtitleText.Text = "Restore your previous Windows playback device and remove MultiAudio from Program Files, Start Menu, and Installed Apps.";
-            DriverCheckBox.Visibility = Visibility.Collapsed;
-            DesktopShortcutCheckBox.Visibility = Visibility.Collapsed;
-            StartupCheckBox.Visibility = Visibility.Collapsed;
-            LaunchCheckBox.Visibility = Visibility.Collapsed;
+            Preferences.Visibility = Visibility.Collapsed;
             ActionButton.Content = "Uninstall";
             StatusText.Text = "Click Uninstall to remove MultiAudio from Windows.";
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_busy) e.Cancel = true;
+        base.OnClosing(e);
     }
 
     private async void OnActionClick(object sender, RoutedEventArgs e)
@@ -40,6 +53,8 @@ public partial class InstallerWindow : Window
         if (_busy) return;
 
         _busy = true;
+        ActionButton.Content = _uninstallMode ? "Removing..." : "Installing...";
+        StatusText.Foreground = System.Windows.Media.Brushes.White;
         ActionButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
         OptionsPanel.IsEnabled = false;
@@ -85,6 +100,7 @@ public partial class InstallerWindow : Window
                 if (answer == MessageBoxResult.Yes)
                 {
                     Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 5") { CreateNoWindow = true, UseShellExecute = false });
+                    _busy = false;
                     Close();
                 }
             }
@@ -92,6 +108,8 @@ public partial class InstallerWindow : Window
         catch (Exception ex)
         {
             Progress.IsIndeterminate = false;
+            ActionButton.Content = "Retry";
+            StatusText.Foreground = System.Windows.Media.Brushes.PeachPuff;
             StatusText.Text = $"Setup failed: {ex.Message}";
             ActionButton.IsEnabled = true;
             CancelButton.IsEnabled = true;

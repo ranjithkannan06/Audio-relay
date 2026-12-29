@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\MultiAudio.Setup\MultiAudio.Setup.csproj" />
     <ProjectReference Include="..\MultiAudio.Core\MultiAudio.Core.csproj" />
     <ProjectReference Include="..\MultiAudio.App\MultiAudio.App.csproj" />
   </ItemGroup>

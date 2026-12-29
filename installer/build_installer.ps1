@@ -11,6 +11,8 @@
 
 [CmdletBinding()]
 param(
+    [switch]$BundleDriver,
+    [switch]$UseInnoSetup,
     [string]$SigningThumbprint,
     [uri]$TimestampServer
 )
@@ -70,7 +72,7 @@ New-Item -ItemType Directory -Path $TempPublishDir -Force | Out-Null
 
 try {
     Write-Host "Executing dotnet publish on $ProjectFile..."
-    & dotnet publish "$ProjectFile" `
+    & dotnet publish "$ProjectFile" "-p:BundleDriver=$($BundleDriver.IsPresent)" `
         -c Release `
         -r win-x64 `
         --self-contained true `
@@ -164,8 +166,8 @@ if (-not (Test-Path $OutputDir)) {
 $setupExe = Join-Path $OutputDir "MultiAudio-Setup.exe"
 $RootWinSetupExe = Join-Path $RepoRoot "dist\windows\MultiAudio-Setup.exe"
 
-if (-not $isccPath) {
-    Write-Host "`n[3/4] Inno Setup compiler (iscc.exe) not found; building standalone native Windows installer (MultiAudio.Setup)..." -ForegroundColor Cyan
+if (!$UseInnoSetup -or !$isccPath) {
+    Write-Host "`n[3/4] Building native Windows installer (MultiAudio.Setup)..." -ForegroundColor Cyan
 
     $SetupProjectFile = Join-Path $RepoRoot "MultiAudio\MultiAudio.Setup\MultiAudio.Setup.csproj"
     if (-not (Test-Path $SetupProjectFile)) {
