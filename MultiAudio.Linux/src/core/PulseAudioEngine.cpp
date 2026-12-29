@@ -24,7 +24,7 @@ public:
         float initialWinVol,
         BufferProfile profile,
         bool isBt)
-        : ringBuffer_(48000, 2),
+        : ringBuffer_(96000, 2),
           targetController_(isBt, profile) {
         info_.id = id;
         info_.name = name;
@@ -105,7 +105,7 @@ public:
         pa_stream_set_write_callback(stream_, &OutputSinkPipeline::WriteCallbackTrampoline, this);
         pa_stream_set_state_callback(stream_, &OutputSinkPipeline::StreamStateTrampoline, this);
 
-        int flags = static_cast<int>(PA_STREAM_ADJUST_LATENCY | PA_STREAM_AUTO_TIMING_UPDATE);
+        int flags = static_cast<int>(PA_STREAM_ADJUST_LATENCY | PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_DONT_MOVE);
         if (pa_stream_connect_playback(stream_, info_.id.c_str(), &attr, static_cast<pa_stream_flags_t>(flags), nullptr, nullptr) != 0) {
             std::string err = pa_strerror(pa_context_errno(ctx));
             pa_stream_unref(stream_);
@@ -499,7 +499,7 @@ PulseAudioEngine::PulseAudioEngine() {
     settings_ = SettingsStorage::Load();
     masterVolume_.store(settings_.masterVolume);
     masterMuted_.store(settings_.masterMuted);
-    profile_.store(settings_.profile);
+    profile_.store(settings_.profile == BufferProfile::LowLatencyWiredOnly ? BufferProfile::Balanced : settings_.profile);
     autoAddNewDevices_.store(settings_.autoAddNewDevices);
     keepMultiCasterAsDefault_.store(settings_.keepMultiCasterAsDefault);
     restorePreviousOutputOnExit_.store(settings_.restorePreviousOutputOnExit);
@@ -735,6 +735,7 @@ void PulseAudioEngine::HandleServerInfo(const pa_server_info* info) {
 }
 
 void PulseAudioEngine::HandleSinkInfo(const pa_sink_info* info, int eol) {
+    if (eol < 0) { stagingSinks_.clear(); return; }
     if (eol > 0) {
         // Complete sink list received inside mainloop lock
         bool hasVirt = false;
@@ -758,7 +759,8 @@ void PulseAudioEngine::HandleSinkInfo(const pa_sink_info* info, int eol) {
                 }
                 continue;
             }
-            if (!AudioFiltering::ShouldExcludeSink(entry.name, entry.description)) {
+            if (AudioFiltering::IsBluetoothSink(entry.name, entry.description) &&
+                !AudioFiltering::ShouldExcludeSink(entry.name, entry.description)) {
                 activeHardware[entry.name] = entry;
             }
         }
@@ -1134,7 +1136,8 @@ std::vector<DeviceOutputInfo> PulseAudioEngine::GetDevices() const {
     std::lock_guard<std::mutex> lk(stateMutex_);
     out.reserve(pipelines_.size());
     for (const auto& [id, p] : pipelines_) {
-        out.push_back(p->GetInfoSnapshot());
+        auto info = p->GetInfoSnapshot();
+        if (info.state != DeviceStreamingState::Disconnected) out.push_back(info);
     }
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
         return a.name < b.name;

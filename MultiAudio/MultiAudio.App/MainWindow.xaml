@@ -631,13 +631,6 @@
                             <TextBlock Text="BUFFER PROFILE" FontSize="12" FontWeight="SemiBold" Foreground="#a1a1aa" Margin="0,0,0,8"/>
                             <Border Background="{StaticResource CardDark}" BorderBrush="{StaticResource BorderDark}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,16">
                                 <StackPanel>
-                                    <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileLowLatencyWiredOnly}" Margin="0,0,0,12" Foreground="#f4f4f5">
-                                        <StackPanel Margin="8,0,0,0">
-                                            <TextBlock Text="Low-Latency (Wired Only, ~10 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#38bdf8"/>
-                                            <TextBlock Text="Excludes Bluetooth outputs for minimal jitter and lowest wired latency." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
-                                        </StackPanel>
-                                    </RadioButton>
-
                                     <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileLow}" Margin="0,0,0,12" Foreground="#f4f4f5">
                                         <StackPanel Margin="8,0,0,0">
                                             <TextBlock Text="Low (~10 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>

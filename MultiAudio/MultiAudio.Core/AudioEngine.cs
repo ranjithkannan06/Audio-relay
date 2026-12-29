@@ -13,6 +13,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 {
     private readonly MMDeviceEnumerator _deviceEnumerator;
     private readonly AudioDeviceWatcher _deviceWatcher;
+    private volatile OutputDevicePipeline[] _outputs = Array.Empty<OutputDevicePipeline>();
     private readonly ConcurrentDictionary<string, OutputDevicePipeline> _pipelines = new();
     private readonly object _engineLock = new();
 
@@ -149,7 +150,6 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
             _isStarted = true;
 
             RefreshDevices();
-            InitializeCapture();
 
             _diagnosticsTimer = new System.Threading.Timer(
                 OnDiagnosticsTimerTick,
@@ -177,6 +177,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                 pipeline.Dispose();
             }
             _pipelines.Clear();
+            _outputs = Array.Empty<OutputDevicePipeline>();
         }
     }
 
@@ -363,9 +364,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         }
         catch
         {
-            _captureDeviceId = null;
-            try { _captureDevice?.Dispose(); } catch { }
-            _captureDevice = null;
+            StopCapture();
             IsCableDevicesFound = false;
         }
     }
@@ -404,7 +403,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
             await System.Threading.Tasks.Task.Delay(250).ConfigureAwait(false);
             lock (_engineLock)
             {
-                if (_isStarted && !_isDisposed && _capture == null)
+                if (_isStarted && !_isDisposed && ReferenceEquals(sender, _capture))
                 {
                     InitializeCapture();
                 }
@@ -501,8 +500,8 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
         _currentCaptureRms = (float)Math.Sqrt(sumSquares / (frames * 2));
 
-        // Push captured audio to all eligible device pipelines
-        foreach (var pipeline in _pipelines.Values)
+        // A cached snapshot avoids copying the dictionary on every audio callback.
+        foreach (var pipeline in _outputs)
         {
             if (_profile == BufferProfile.LowLatencyWiredOnly && pipeline.Info.IsBluetooth)
             {
@@ -533,6 +532,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
             // Use cached capture endpoint ID instead of dereferencing _captureDevice across COM apartments.
             string? captureId = _captureDeviceId;
+            var bluetooth = new BluetoothEndpoints();
             var activeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var device in renderEndpoints)
@@ -543,6 +543,11 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                 {
                     id = device.ID;
                     name = device.FriendlyName;
+                    if (!bluetooth.Contains(id))
+                    {
+                        device.Dispose();
+                        continue;
+                    }
                 }
                 catch
                 {
@@ -589,14 +594,8 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                         {
                             pipeline.SetSourceSampleRate(_capture.WaveFormat.SampleRate);
                         }
-                        if (IsCableInputDefault)
-                        {
-                            pipeline.SetRoutingActive(true);
-                        }
-                        if (!AutoAddNewDevices)
-                        {
-                            pipeline.SetEnabled(false);
-                        }
+                        if (!AutoAddNewDevices) pipeline.SetEnabled(false);
+                        if (IsCableInputDefault) pipeline.SetRoutingActive(true);
                         _pipelines[id] = pipeline;
                     }
                     catch
@@ -618,6 +617,8 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                 }
             }
 
+            _outputs = _pipelines.Values.ToArray();
+
             // Also recheck CABLE capture device presence
             if (_capture == null && _isStarted)
             {
@@ -628,7 +629,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
     public IReadOnlyList<DeviceOutputInfo> GetDevices()
     {
-        return _pipelines.Values.Select(p => p.Info).ToList();
+        return _pipelines.Values.Select(p => p.Info).Where(d => d.State != DeviceStreamingState.Disconnected).ToList();
     }
 
     public void SetDeviceEnabled(string deviceId, bool enabled)

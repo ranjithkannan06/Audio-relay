@@ -36,18 +36,9 @@ bool AudioFiltering::ShouldExcludeSink(const std::string& sinkName, const std::s
     return false;
 }
 
-bool AudioFiltering::IsBluetoothSink(const std::string& sinkName, const std::string& description) {
-    std::string n = ToLowerAscii(sinkName);
-    std::string d = ToLowerAscii(description);
-
-    auto has = [](const std::string& haystack, const char* needle) {
-        return haystack.find(needle) != std::string::npos;
-    };
-
-    return has(n, "bluez") || has(n, "bluetooth") || has(n, "a2dp")
-        || has(d, "bluetooth") || has(d, "headphones") || has(d, "headset")
-        || has(d, "jbl") || has(d, "zeb") || has(d, "buds") || has(d, "airpods")
-        || has(d, "sony wh") || has(d, "sony wf") || has(d, "bose");
+bool AudioFiltering::IsBluetoothSink(const std::string& sinkName, const std::string&) {
+    const auto n = ToLowerAscii(sinkName);
+    return n.rfind("bluez_output.", 0) == 0 || n.rfind("bluez_sink.", 0) == 0;
 }
 
 } // namespace multiaudio

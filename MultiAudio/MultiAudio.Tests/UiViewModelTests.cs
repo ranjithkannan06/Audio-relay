@@ -71,9 +71,11 @@ public class UiViewModelTests
         vm.DelayMs = -20.0;
         Assert.AreEqual(0.0, vm.DelayMs);
 
-        // Test clamping over 1000
+        // Test clamping over 500
         vm.DelayMs = 1500.0;
-        Assert.AreEqual(1000.0, vm.DelayMs);
+        Assert.AreEqual(500.0, vm.DelayMs);
+        vm.DelayMs = double.NaN;
+        Assert.AreEqual(500.0, vm.DelayMs);
 
         // Direct numeric input text
         vm.DelayText = "125";

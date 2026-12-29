@@ -164,9 +164,7 @@ int main(int argc, char* argv[]) {
 
     auto engine = std::make_shared<multiaudio::PulseAudioEngine>();
     engine->Start();
-    if (!engine->IsVirtualSinkFound()) {
-        engine->SetupVirtualSinkAndDefault();
-    }
+    // Do not redirect desktop sound before the user chooses Set up.
 
     multiaudio::MainWindow win(engine);
 

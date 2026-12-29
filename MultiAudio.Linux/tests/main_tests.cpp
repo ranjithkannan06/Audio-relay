@@ -162,6 +162,8 @@ void TestAudioFilteringRules() {
     ASSERT_TRUE(AudioFiltering::ShouldExcludeSink("alsa_output.pci.monitor", "Monitor of Speaker"));
     ASSERT_TRUE(AudioFiltering::ShouldExcludeSink("auto_null", "Dummy Output"));
     ASSERT_TRUE(!AudioFiltering::ShouldExcludeSink("alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo"));
+    ASSERT_TRUE(!AudioFiltering::IsBluetoothSink("alsa_output.usb", "JBL Bluetooth Headphones"));
+    ASSERT_TRUE(AudioFiltering::IsBluetoothSink("bluez_sink.12_34.a2dp_sink", "Wireless"));
     ASSERT_TRUE(AudioFiltering::IsBluetoothSink("bluez_output.AA_BB_CC_DD_EE_FF.1", "JBL Tune 520BT"));
     ASSERT_TRUE(!AudioFiltering::IsBluetoothSink("alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio"));
     ++g_passed;

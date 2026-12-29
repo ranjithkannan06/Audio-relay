@@ -78,7 +78,7 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
 
         _mixFormat = device.AudioClient.MixFormat;
 
-        bool isBt = IsBluetoothDevice(device.FriendlyName);
+        const bool isBt = true; // Only verified Bluetooth endpoints reach the pipeline.
 
         float safeInitialVol = 0.30f;
         try
@@ -106,9 +106,10 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
 
         _targetController = new AdaptiveBufferTargetController(isBt, profile);
 
-        // 500ms float ring buffer for stereo frames up to 192kHz max safe capacity (48kHz default = 48000 samples)
-        int ringCapacitySamples = ringCapacityCapacityForDevice(48000);
-        _ringBuffer = new AudioRingBuffer(ringCapacitySamples, 2);
+        // One second at the maximum source rate leaves space for 500 ms
+        // of user delay plus the adaptive buffer and incoming audio.
+        _ringBuffer = new AudioRingBuffer(192000 * 2, 2);
+
 
         _resampler = new WdlResampler();
         _resampler.SetMode(interp: true, filtercnt: 2, sinc: false, sinc_size: 0, sinc_interpsize: 0);
@@ -131,22 +132,6 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             _resampler.ResampleOut(dummyOut, 0, inFrames, 128, 2);
         }
         catch { }
-    }
-
-    public static bool IsBluetoothDevice(string deviceName)
-    {
-        if (string.IsNullOrWhiteSpace(deviceName)) return false;
-        return deviceName.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)
-            || deviceName.Contains("ZEB", StringComparison.OrdinalIgnoreCase)
-            || deviceName.Contains("JBL", StringComparison.OrdinalIgnoreCase)
-            || deviceName.Contains("Buds", StringComparison.OrdinalIgnoreCase)
-            || deviceName.Contains("Headphones", StringComparison.OrdinalIgnoreCase)
-            || deviceName.Contains("AirPods", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private int ringCapacityCapacityForDevice(int defaultCapacity)
-    {
-        return 48000; // 500ms max capacity
     }
 
     private int GetLatencyMsForProfile(BufferProfile profile)

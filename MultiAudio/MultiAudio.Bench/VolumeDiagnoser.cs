@@ -70,7 +70,7 @@ public class VolumeDiagnoser
             float minDb = d.AudioEndpointVolume.VolumeRange.MinDecibels;
             float maxDb = d.AudioEndpointVolume.VolumeRange.MaxDecibels;
             float curDb = d.AudioEndpointVolume.MasterVolumeLevel;
-            bool isBt = OutputDevicePipeline.IsBluetoothDevice(d.FriendlyName);
+            bool isBt = new BluetoothEndpoints().Contains(d.ID);
 
             Console.WriteLine($"  - {d.FriendlyName}");
             Console.WriteLine($"    Endpoint Volume: {vol * 100:F0}% ({curDb:F1} dB, range [{minDb:F0}..{maxDb:F0}] dB), Mute: {mute}, IsBT: {isBt}");

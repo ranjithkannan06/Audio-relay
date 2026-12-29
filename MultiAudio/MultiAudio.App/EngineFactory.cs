@@ -1,6 +1,3 @@
-using System;
-using System.Linq;
-using System.Reflection;
 using MultiAudio.Core;
 
 namespace MultiAudio.App;
@@ -9,43 +6,18 @@ public static class EngineFactory
 {
     public static IAudioEngine CreateEngine()
     {
+        var engine = new AudioEngine();
         try
         {
-            // Look for concrete implementation of IAudioEngine in MultiAudio.Core
-            var coreAssembly = typeof(IAudioEngine).Assembly;
-            var engineType = coreAssembly.GetTypes().FirstOrDefault(t =>
-                typeof(IAudioEngine).IsAssignableFrom(t) &&
-                !t.IsInterface &&
-                !t.IsAbstract &&
-                t.Name == "AudioEngine");
-
-            if (engineType == null)
-            {
-                // Also check if any type ending with "AudioEngine" exists
-                engineType = coreAssembly.GetTypes().FirstOrDefault(t =>
-                    typeof(IAudioEngine).IsAssignableFrom(t) &&
-                    !t.IsInterface &&
-                    !t.IsAbstract);
-            }
-
-            if (engineType != null)
-            {
-                var instance = Activator.CreateInstance(engineType) as IAudioEngine;
-                if (instance != null)
-                {
-                    instance.Start();
-                    return instance;
-                }
-            }
+            // Keep new outputs gated until the view model restores preferences.
+            engine.AutoAddNewDevices = false;
+            engine.Start();
+            return engine;
         }
-        catch (Exception ex)
+        catch
         {
-            System.Diagnostics.Debug.WriteLine($"Failed to instantiate core AudioEngine: {ex.Message}. Falling back to MockAudioEngine.");
+            engine.Dispose();
+            throw;
         }
-
-        // Fallback to high-fidelity mock engine
-        var mock = new MockAudioEngine();
-        mock.Start();
-        return mock;
     }
 }

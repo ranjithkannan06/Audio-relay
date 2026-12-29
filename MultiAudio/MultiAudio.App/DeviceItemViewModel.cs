@@ -117,7 +117,8 @@ public class DeviceItemViewModel : ViewModelBase
         get => _delayMs;
         set
         {
-            var clamped = Math.Clamp(Math.Round(value), 0.0, 1000.0);
+            if (!double.IsFinite(value)) return;
+            var clamped = Math.Clamp(Math.Round(value), 0.0, 500.0);
             if (SetProperty(ref _delayMs, clamped))
             {
                 _engine.SetDeviceDelay(Id, clamped);

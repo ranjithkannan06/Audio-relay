@@ -31,7 +31,7 @@ public class MainViewModel : ViewModelBase
     private bool _checkCableDefault;
     private bool _checkSignalReceived;
     private bool _isCableInputDefault;
-    private bool _isWindowVisible = true;
+    private bool _isWindowVisible = false;
     private bool _syncingMasterFromEngine;
     private float _masterVolume;
     private bool _masterMuted;
@@ -79,7 +79,7 @@ public class MainViewModel : ViewModelBase
         }
     }
 
-    public string StatusChipText => IsCableInputDefault ? "● Active" : "⚠ MultiAudio is not default output";
+    public string StatusChipText => IsCableInputDefault ? "● Active" : "⚠ Setup needed";
 
     public Brush StatusChipForeground => IsCableInputDefault
         ? new SolidColorBrush(Color.FromRgb(52, 211, 153))    // #34d399 (emerald-400)
@@ -332,7 +332,8 @@ public class MainViewModel : ViewModelBase
             _engine.MasterVolume = storage.MasterVolume.Value;
         }
         _engine.MasterMuted = storage.MasterMuted;
-        _engine.Profile = storage.Profile;
+        _engine.Profile = storage.Profile == BufferProfile.LowLatencyWiredOnly
+            ? BufferProfile.Balanced : storage.Profile;
         _engine.AutoAddNewDevices = storage.AutoAddNewDevices;
         _engine.KeepMultiCasterAsDefault = storage.KeepMultiCasterAsDefault;
 
@@ -389,7 +390,7 @@ public class MainViewModel : ViewModelBase
             Interval = TimeSpan.FromMilliseconds(100)
         };
         _uiThrottleTimer.Tick += OnThrottleTick;
-        _uiThrottleTimer.Start();
+        if (_isWindowVisible) _uiThrottleTimer.Start();
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
@@ -455,7 +456,7 @@ public class MainViewModel : ViewModelBase
                 item.Enabled = saved.Enabled;
                 item.Volume = saved.Volume;
                 item.Muted = saved.Muted;
-                item.DelayMs = saved.DelayMs;
+                item.DelayMs = Math.Clamp(saved.DelayMs, 0, 500);
                 _engine.SetDeviceVolume(item.Id, saved.Volume);
                 _engine.SetDeviceMuted(item.Id, saved.Muted);
                 _engine.SetDeviceDelay(item.Id, saved.DelayMs);
@@ -464,6 +465,7 @@ public class MainViewModel : ViewModelBase
             else
             {
                 // Persist first-seen safe initial volume so device remembers safe level across restarts
+                _engine.SetDeviceEnabled(item.Id, _engine.AutoAddNewDevices);
                 storage.Devices[item.Id] = new SavedDeviceSettings
                 {
                     DeviceId = item.Id,

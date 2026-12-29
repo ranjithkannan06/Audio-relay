@@ -99,7 +99,6 @@ private:
     QVBoxLayout* diagListLayout_ = nullptr;
 
     // Settings controls
-    QRadioButton* profLowWiredRadio_ = nullptr;
     QRadioButton* profLowRadio_ = nullptr;
     QRadioButton* profBalRadio_ = nullptr;
     QRadioButton* profSafeRadio_ = nullptr;

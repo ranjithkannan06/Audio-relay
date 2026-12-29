@@ -684,22 +684,18 @@ QWidget* MainWindow::BuildSettingsPage() {
     profCard->setObjectName("Card");
     auto* pl = new QVBoxLayout(profCard);
     pl->addWidget(new QLabel("BUFFER PROFILE"));
-    profLowWiredRadio_ = new QRadioButton("Low-Latency Wired Only (~10 ms)");
     profLowRadio_ = new QRadioButton("Low (~10 ms)");
     profBalRadio_ = new QRadioButton("Balanced (~25 ms) [Recommended]");
     profSafeRadio_ = new QRadioButton("Safe (~50 ms)");
     BufferProfile curP = engine_->Profile();
-    profLowWiredRadio_->setChecked(curP == BufferProfile::LowLatencyWiredOnly);
     profLowRadio_->setChecked(curP == BufferProfile::Low);
     profBalRadio_->setChecked(curP == BufferProfile::Balanced);
     profSafeRadio_->setChecked(curP == BufferProfile::Safe);
 
-    connect(profLowWiredRadio_, &QRadioButton::toggled, this, [this](bool c) { if (c) engine_->SetProfile(BufferProfile::LowLatencyWiredOnly); });
     connect(profLowRadio_, &QRadioButton::toggled, this, [this](bool c) { if (c) engine_->SetProfile(BufferProfile::Low); });
     connect(profBalRadio_, &QRadioButton::toggled, this, [this](bool c) { if (c) engine_->SetProfile(BufferProfile::Balanced); });
     connect(profSafeRadio_, &QRadioButton::toggled, this, [this](bool c) { if (c) engine_->SetProfile(BufferProfile::Safe); });
 
-    pl->addWidget(profLowWiredRadio_);
     pl->addWidget(profLowRadio_);
     pl->addWidget(profBalRadio_);
     pl->addWidget(profSafeRadio_);
