@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-qt="$(brew --prefix qt)"
+qt="$(brew --prefix qtbase)"
 cmake -S MultiAudio.Mac -B MultiAudio.Mac/build -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_BUILD_TYPE=Release
 cmake --build MultiAudio.Mac/build --parallel
 mkdir -p dist/macos
 app=MultiAudio.Mac/build/MultiAudio.app
 if [[ -n "${MAC_SIGN_IDENTITY:-}" ]]; then
-    "$qt/bin/macdeployqt" "$app" -always-overwrite -sign-for-notarization="$MAC_SIGN_IDENTITY"
+    macdeployqt "$app" -always-overwrite -sign-for-notarization="$MAC_SIGN_IDENTITY"
 else
-    "$qt/bin/macdeployqt" "$app" -always-overwrite
+    macdeployqt "$app" -always-overwrite
     codesign --force --deep --sign - "$app"
 fi
 codesign --verify --deep --strict "$app"
@@ -23,3 +23,10 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     xcrun stapler validate "$app"
     ditto -c -k --keepParent "$app" dist/macos/MultiAudio.zip
 fi
+
+stage="$(mktemp -d)"
+trap 'rm -rf -- "$stage"' EXIT
+ditto "$app" "$stage/MultiAudio.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -ov -format UDZO -volname MultiAudio -srcfolder "$stage" dist/macos/MultiAudio.dmg
+hdiutil verify dist/macos/MultiAudio.dmg

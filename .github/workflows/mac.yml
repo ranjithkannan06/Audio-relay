@@ -5,13 +5,15 @@ on:
     paths: ['MultiAudio.Mac/**', 'Dashboard/**', '.github/workflows/mac.yml']
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: node Dashboard/calibration.test.mjs
-      - run: brew install qt
+      - run: brew install qtbase qtsvg qttools
       - run: bash MultiAudio.Mac/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: MultiAudio-macOS
-          path: dist/macos/MultiAudio.zip
+          if-no-files-found: error
+          path: dist/macos/MultiAudio.dmg
