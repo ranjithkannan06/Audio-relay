@@ -347,7 +347,7 @@ public class MainViewModel : ViewModelBase
         ToggleMasterMuteCommand = new RelayCommand(() => MasterMuted = !MasterMuted);
         RefreshDevicesCommand = new RelayCommand(RefreshDevices);
         OpenSoundSettingsCommand = new RelayCommand(OpenSoundSettings);
-        RecheckSetupCommand = new RelayCommand(RunSetupChecks);
+        RecheckSetupCommand = new RelayCommand(() => _ = RunSetupChecksAsync());
         ToggleSetupPanelCommand = new RelayCommand(() => IsSetupPanelExpanded = !IsSetupPanelExpanded);
         ToggleDiagnosticsCommand = new RelayCommand(() => IsDiagnosticsExpanded = !IsDiagnosticsExpanded);
         MakeCableInputDefaultCommand = new RelayCommand(MakeCableInputDefault);
@@ -723,7 +723,7 @@ public class MainViewModel : ViewModelBase
 
     private void OnDiagnosticsUpdated(DiagnosticsSnapshot snapshot)
     {
-        if (!_isWindowVisible && !IsDiagnosticsExpanded)
+        if (!_isWindowVisible)
         {
             if (snapshot.CaptureRms > 0.001f && !CheckSignalReceived)
             {

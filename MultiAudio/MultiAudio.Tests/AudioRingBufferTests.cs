@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using MultiAudio.Core;
 
@@ -8,6 +9,19 @@ namespace MultiAudio.Tests;
 [TestClass]
 public class AudioRingBufferTests
 {
+    [TestMethod]
+    public void OversizedWritePreservesNewestSamplesAndCountsDiscardedFrames()
+    {
+        var ring = new AudioRingBuffer(4, 2);
+        float[] data = Enumerable.Range(1, 16).Select(i => (float)i).ToArray();
+        ring.Write(data, 0, 2);
+        Assert.AreEqual(14, ring.Write(data, 1, 14));
+        float[] result = new float[4];
+        Assert.AreEqual(4, ring.Read(result, 0, 4));
+        CollectionAssert.AreEqual(new float[] { 12, 13, 14, 15 }, result);
+        Assert.AreEqual(6L, ring.OverflowFrames);
+    }
+
     [TestMethod]
     public void TestRingBuffer_WriteAndReadIntegrity()
     {

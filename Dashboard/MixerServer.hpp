@@ -80,8 +80,13 @@ public:
         });
     }
 
+    QUrl start() {
+        if (!isListening() && !listen(QHostAddress::LocalHost, 0)) return {};
+        return QUrl::fromEncoded("http://" + host() + "/#" + token);
+    }
+
     bool openDashboard() {
-        if (!isListening() && !listen(QHostAddress::LocalHost, 0)) return false;
-        return QDesktopServices::openUrl(QUrl::fromEncoded("http://" + host() + "/#" + token));
+        const auto url = start();
+        return url.isValid() && QDesktopServices::openUrl(url);
     }
 };

@@ -77,33 +77,37 @@ public class AudioRingBuffer
     public int Write(float[] source, int offset, int count)
     {
         if (source == null) throw new ArgumentNullException(nameof(source));
-        if (offset < 0 || count < 0 || offset + count > source.Length)
+        if (offset < 0 || count < 0 || offset > source.Length - count)
             throw new ArgumentOutOfRangeException(nameof(count));
 
         if (count == 0) return 0;
 
+        int consumed = count;
         long r = Volatile.Read(ref _readPos);
         long w = _writePos; // only producer writes to _writePos
 
-        long available = w - r;
-        long freeSpace = _capacitySamples - available;
-
-        if (count > freeSpace)
+        long available = Math.Max(0, w - r);
+        if (available + count > _capacitySamples)
         {
-            long overflow = count - freeSpace;
+            // An incoming block may itself exceed the target. Keep its newest
+            // samples without advancing the reader past the published writer.
+            int target = TargetRetainSamples;
+            int keep = target > 0 ? Math.Min(target, _capacitySamples) : _capacitySamples;
+            long drop = available + count - keep;
             Interlocked.Increment(ref _overflowEvents);
-            Interlocked.Add(ref _overflowFrames, overflow / _channels);
-            Interlocked.Add(ref _overflowSamples, overflow);
+            Interlocked.Add(ref _overflowFrames, drop / _channels);
+            Interlocked.Add(ref _overflowSamples, drop);
 
-            long drop = overflow;
-            if (TargetRetainSamples > 0)
+            int skip = Math.Max(0, count - keep);
+            offset += skip;
+            count -= skip;
+            long floor = w - (keep - count);
+            while (r < floor)
             {
-                long desiredAvail = Math.Min(TargetRetainSamples, _capacitySamples - count);
-                drop = Math.Max(overflow, (available + count) - desiredAvail);
+                long observed = Interlocked.CompareExchange(ref _readPos, floor, r);
+                if (observed == r) break;
+                r = observed;
             }
-
-            r += drop;
-            Volatile.Write(ref _readPos, r);
         }
 
         // Circular copy into buffer
@@ -118,7 +122,7 @@ public class AudioRingBuffer
         }
 
         Volatile.Write(ref _writePos, w + count);
-        return count;
+        return consumed; // Includes input dropped and recorded in the overflow counters.
     }
 
     /// <summary>
@@ -129,13 +133,13 @@ public class AudioRingBuffer
     public int Read(float[] destination, int offset, int count)
     {
         if (destination == null) throw new ArgumentNullException(nameof(destination));
-        if (offset < 0 || count < 0 || offset + count > destination.Length)
+        if (offset < 0 || count < 0 || offset > destination.Length - count)
             throw new ArgumentOutOfRangeException(nameof(count));
 
         if (count == 0) return 0;
 
         long w = Volatile.Read(ref _writePos);
-        long r = _readPos; // only consumer writes to _readPos
+        long r = Volatile.Read(ref _readPos);
 
         long available = w - r;
         int toRead = (int)Math.Min(count, Math.Max(0, available));
@@ -152,7 +156,9 @@ public class AudioRingBuffer
                 Array.Copy(_buffer, 0, destination, offset + first, second);
             }
 
-            Volatile.Write(ref _readPos, r + toRead);
+            // Discard a stale copy if overflow advanced the cursor mid-read.
+            if (Interlocked.CompareExchange(ref _readPos, r + toRead, r) != r)
+                toRead = 0;
         }
 
         // Handle underrun: zero-fill remaining requested samples

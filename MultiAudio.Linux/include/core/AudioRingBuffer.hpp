@@ -53,31 +53,17 @@ public:
         int64_t r = readPos_.load(std::memory_order_acquire);
         int64_t w = writePos_.load(std::memory_order_relaxed);
 
-        // Guard if single write exceeds entire ring capacity
-        if (count > capacitySamples_) {
-            int skip = count - capacitySamples_;
+        const int64_t available = std::max<int64_t>(0, w - r);
+        if (available + count > capacitySamples_) {
+            const int target = TargetRetainSamples();
+            const int keep = target > 0 ? std::min(target, capacitySamples_) : capacitySamples_;
+            const int64_t drop = available + count - keep;
+            overflowEvents_.fetch_add(1, std::memory_order_relaxed);
+            overflowFrames_.fetch_add(drop / channels_, std::memory_order_relaxed);
+            const int skip = std::max(0, count - keep);
             source += skip;
-            count = capacitySamples_;
-            overflowEvents_.fetch_add(1, std::memory_order_relaxed);
-            overflowFrames_.fetch_add(skip / channels_, std::memory_order_relaxed);
-        }
-
-        int64_t available = std::max<int64_t>(0, w - r);
-        int64_t freeSpace = capacitySamples_ - available;
-
-        if (count > freeSpace) {
-            int64_t overflow = count - freeSpace;
-            overflowEvents_.fetch_add(1, std::memory_order_relaxed);
-            overflowFrames_.fetch_add(overflow / channels_, std::memory_order_relaxed);
-
-            int64_t drop = overflow;
-            int retain = TargetRetainSamples();
-            if (retain > 0) {
-                int64_t desiredAvail = std::min<int64_t>(retain, capacitySamples_ - count);
-                drop = std::max<int64_t>(overflow, (available + count) - desiredAvail);
-            }
-            r += drop;
-            readPos_.store(r, std::memory_order_release);
+            count -= skip;
+            readPos_.store(w - (keep - count), std::memory_order_release);
         }
 
         int startIdx = WrapIndex(w);

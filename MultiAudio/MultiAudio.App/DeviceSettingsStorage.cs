@@ -87,8 +87,8 @@ public static class DeviceSettingsStorage
         {
             _cachedModel = model;
             _dirty = true;
-            _debounceTimer?.Dispose();
-            _debounceTimer = new System.Threading.Timer(_ => FlushImmediate(), null, 350, Timeout.Infinite);
+            _debounceTimer ??= new System.Threading.Timer(_ => FlushImmediate());
+            _debounceTimer.Change(350, Timeout.Infinite);
         }
     }
 
@@ -104,7 +104,6 @@ public static class DeviceSettingsStorage
                 return;
             }
 
-            _dirty = false;
             try
             {
                 Directory.CreateDirectory(SettingsDir);
@@ -112,6 +111,7 @@ public static class DeviceSettingsStorage
                 string temp = SettingsFilePath + ".tmp";
                 File.WriteAllText(temp, json);
                 File.Move(temp, SettingsFilePath, true);
+                _dirty = false;
             }
             catch { }
         }

@@ -61,3 +61,8 @@ target_compile_options(multiaudio_linux_tests PRIVATE
 )
 
 add_test(NAME MultiAudioLinuxTests COMMAND multiaudio_linux_tests)
+
+add_executable(mixer_server_tests tests/mixer_server_tests.cpp ../Dashboard/mixer.qrc)
+target_link_libraries(mixer_server_tests PRIVATE Qt5::Widgets Qt5::Network)
+add_test(NAME MixerServerTests COMMAND mixer_server_tests)
+set_tests_properties(MixerServerTests PROPERTIES TIMEOUT 10)

@@ -564,20 +564,9 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
 
                 activeIds.Add(id);
 
-                if (_pipelines.TryGetValue(id, out var existingPipeline))
+                if (_pipelines.ContainsKey(id))
                 {
-                    if (existingPipeline.Info.State == DeviceStreamingState.Disconnected)
-                    {
-                        existingPipeline.Reconnect(device, _profile);
-                        if (_capture != null)
-                        {
-                            existingPipeline.SetSourceSampleRate(_capture.WaveFormat.SampleRate);
-                        }
-                    }
-                    else
-                    {
-                        try { device.Dispose(); } catch { }
-                    }
+                    device.Dispose();
                 }
                 else
                 {
@@ -605,16 +594,12 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
                 }
             }
 
-            // Mark disconnected for devices that are no longer active
+            // Release the render stream and scratch buffers on unplug.
+            // The view model restores the saved preferences on reappearance.
             foreach (var id in _pipelines.Keys)
             {
-                if (!activeIds.Contains(id))
-                {
-                    if (_pipelines.TryGetValue(id, out var pipeline) && pipeline.Info.State != DeviceStreamingState.Disconnected)
-                    {
-                        pipeline.MarkDisconnected();
-                    }
-                }
+                if (!activeIds.Contains(id) && _pipelines.TryRemove(id, out var removed))
+                    removed.Dispose();
             }
 
             _outputs = _pipelines.Values.ToArray();

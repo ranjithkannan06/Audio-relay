@@ -35,7 +35,7 @@ public:
     PulseAudioEngine& operator=(const PulseAudioEngine&) = delete;
 
     bool Start();
-    void Stop();
+    void Stop(bool allowRestore = true);
 
     bool IsDaemonConnected() const { return daemonConnected_.load(); }
     bool IsVirtualSinkFound() const { return virtualSinkFound_.load(); }

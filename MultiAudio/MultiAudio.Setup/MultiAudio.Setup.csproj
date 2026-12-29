@@ -9,7 +9,6 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\MultiAudio.App\app.ico</ApplicationIcon>
     <AssemblyName>MultiAudio-Setup</AssemblyName>
-    <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
 
   <ItemGroup>

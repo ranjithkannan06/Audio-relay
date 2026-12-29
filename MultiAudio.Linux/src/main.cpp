@@ -122,8 +122,7 @@ int main(int argc, char* argv[]) {
                 std::cout << "  - " << d.name << " [" << d.id << "] (" << d.sampleRate << " Hz"
                           << (d.isBluetooth ? ", Bluetooth" : ", Wired") << ")\n";
             }
-            eng.SetRestorePreviousOutputOnExit(false);
-            eng.Stop();
+            eng.Stop(false);
             return 0;
         }
         if (arg == "--minimized") {

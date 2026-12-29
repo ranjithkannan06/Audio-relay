@@ -49,7 +49,13 @@ void TestRingBufferWriteReadAndOverflow() {
     std::vector<float> src(1024, 0.25f);
     ring.Write(src.data(), 1024);
     ASSERT_TRUE(ring.OverflowEvents() >= 1);
-    ASSERT_TRUE(ring.AvailableSamples() <= 512);
+    ASSERT_TRUE(ring.AvailableSamples() == 512);
+    ring.SetTargetRetainSamples(64);
+    src.back() = 0.85f;
+    ring.Write(src.data(), 1024);
+    ASSERT_TRUE(ring.AvailableSamples() == 64);
+    ASSERT_TRUE(ring.Read(dest.data(), 64) == 64);
+    ASSERT_NEAR(dest[63], 0.85f, 1e-6);
 
     ring.ResetCounters();
     ASSERT_TRUE(ring.UnderrunEvents() == 0);

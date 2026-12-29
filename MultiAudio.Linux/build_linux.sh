@@ -14,7 +14,7 @@ cmake --build "$BUILD_DIR" -j"$(nproc)"
 
 echo ""
 echo "=== Running MultiAudio Linux Unit Tests ==="
-"$BUILD_DIR/multiaudio_linux_tests"
+(cd "$BUILD_DIR" && ctest --output-on-failure)
 
 echo ""
 echo "=== Packaging Linux Output ==="

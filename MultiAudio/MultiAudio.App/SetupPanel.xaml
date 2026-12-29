@@ -208,7 +208,6 @@
                                    FontSize="11" Foreground="#fca5a5" TextWrapping="Wrap" LineHeight="15" Margin="0,0,0,8"/>
                         <Button Style="{StaticResource PanelButtonStyle}" 
                                 Command="{Binding InstallDriverCommand}" 
-                                Click="OnInstallDriverClick"
                                 Background="#991b1b"
                                 BorderBrush="#ef4444"
                                 Foreground="#ffffff"
@@ -216,7 +215,7 @@
                                 Padding="12,5">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⚡ " FontSize="12"/>
-                                <TextBlock Text="Complete Driver Setup (1-Click)" FontWeight="SemiBold"/>
+                                <TextBlock Text="Install VB-CABLE" FontWeight="SemiBold"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -226,7 +225,7 @@
                 <Border Background="#18181b" BorderBrush="#2e2e33" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,2,0,8">
                     <StackPanel>
                         <TextBlock Text="💡 All-in-One Audio Pipeline" FontWeight="SemiBold" FontSize="11" Foreground="#38bdf8" Margin="0,0,0,3"/>
-                        <TextBlock Text="MultiAudio captures your PC audio and duplicates it in sync across all your speakers and headphones. The virtual driver is bundled offline, self-contained, and automatically renamed to MultiCaster." 
+                        <TextBlock Text="Connect your Bluetooth devices first. Set MultiCaster as the default output when you are ready to route audio. Use Restore Previous Output to stop."
                                    FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" LineHeight="15"/>
                     </StackPanel>
                 </Border>
@@ -235,21 +234,18 @@
                 <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
                     <Button Style="{StaticResource PanelButtonStyle}" 
                             Command="{Binding RenameCableToMultiCasterCommand}" 
-                            Click="OnRenameCableClick"
                             Content="Rename to MultiCaster" 
                             ToolTip="Rename CABLE Input to MultiCaster in Windows Quick Settings"
                             Margin="0,0,6,6"/>
 
                     <Button Style="{StaticResource PanelButtonStyle}" 
                             Command="{Binding MakeCableInputDefaultCommand}" 
-                            Click="OnMakeDefaultClick"
-                            Content="Make MultiAudio Default" 
+                            Content="Make MultiCaster Default"
                             ToolTip="Set CABLE Input as the default playback device across all roles"
                             Margin="0,0,6,6"/>
 
                     <Button Style="{StaticResource PanelButtonStyle}" 
                             Command="{Binding RestorePreviousDefaultCommand}" 
-                            Click="OnRestoreDefaultClick"
                             Content="Restore Previous Output" 
                             ToolTip="Restore the previously active playback device"
                             Margin="0,0,6,6"/>

@@ -56,8 +56,8 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
     private float _currentGain = 1.0f;
 
     // Preallocated scratch buffers (generous capacity to guarantee ZERO allocations in callback)
-    private readonly float[] _scratchResampled = new float[192000 * 2];
-    private readonly float[] _scratchMixed = new float[192000 * 8];
+    private readonly float[] _scratchResampled = new float[48000 * 2];
+    private readonly float[] _scratchMixed = new float[48000 * 8];
 
     public DeviceOutputInfo Info { get; }
     public DeviceDiagnostics Diagnostics { get; } = new();
@@ -453,6 +453,12 @@ public class OutputDevicePipeline : IWaveProvider, IDisposable
             if (blockAlign <= 0) blockAlign = bytesPerSample * channels;
 
             int framesRequested = count / blockAlign;
+            // Bound scratch memory to 250 ms at 192 kHz for up to 8 channels.
+            if (framesRequested > _scratchResampled.Length / 2 || framesRequested > _scratchMixed.Length / channels)
+            {
+                Array.Clear(destinationBuffer, offset, count);
+                return count;
+            }
             int totalOutSamples = framesRequested * 2;
 
             // Target gain calculation

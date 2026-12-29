@@ -519,7 +519,7 @@ bool PulseAudioEngine::Start() {
     return daemonConnected_.load();
 }
 
-void PulseAudioEngine::Stop() {
+void PulseAudioEngine::Stop(bool allowRestore) {
     if (!started_.exchange(false)) return;
     stopRequested_.store(true);
     cv_.notify_all();
@@ -527,7 +527,7 @@ void PulseAudioEngine::Stop() {
         monitorThread_.join();
     }
 
-    if (restorePreviousOutputOnExit_.load()) {
+    if (allowRestore && restorePreviousOutputOnExit_.load() && virtualSinkDefault_.load()) {
         RestorePreviousDefaultSink();
     }
 
@@ -1225,7 +1225,7 @@ bool PulseAudioEngine::CheckVirtualSinkCli() {
     if (!ok) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     bool found = eng.IsVirtualSinkFound();
-    eng.Stop();
+    eng.Stop(false);
     return found;
 }
 
@@ -1234,8 +1234,7 @@ int PulseAudioEngine::InstallVirtualSinkCli() {
     if (!eng.Start()) return 2;
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     bool ok = eng.SetupVirtualSinkAndDefault();
-    eng.SetRestorePreviousOutputOnExit(false);
-    eng.Stop();
+    eng.Stop(false);
     return ok ? 0 : 2;
 }
 
@@ -1243,7 +1242,7 @@ bool PulseAudioEngine::RestoreDefaultCli() {
     PulseAudioEngine eng;
     if (!eng.Start()) return false;
     bool ok = eng.RestorePreviousDefaultSink();
-    eng.Stop();
+    eng.Stop(false);
     return ok;
 }
 
