@@ -63,7 +63,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         {
             float clamped = Math.Clamp(value, 0.0f, 1.0f);
             _masterVolume = clamped;
-            SyncCableEndpointVolume(clamped, _masterMuted);
+            if (SyncEndpointVolume) SyncCableEndpointVolume(clamped, _masterMuted);
         }
     }
 
@@ -73,7 +73,7 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
         set
         {
             _masterMuted = value;
-            SyncCableEndpointVolume(_masterVolume, value);
+            if (SyncEndpointVolume) SyncCableEndpointVolume(_masterVolume, value);
         }
     }
 
@@ -123,6 +123,8 @@ public class AudioEngine : IAudioEngine, IMasterGainProvider
     public event Action<float, bool>? MasterVolumeChanged;
     public event Action<DiagnosticsSnapshot>? DiagnosticsUpdated;
     public event Action? DevicesListChanged;
+
+    public bool SyncEndpointVolume { get; init; } = true;
 
     public AudioEngine()
     {

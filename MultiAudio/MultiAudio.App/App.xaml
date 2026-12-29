@@ -6,15 +6,27 @@
     <Application.Resources>
         <!-- Modern Fonts and Colors -->
         <FontFamily x:Key="AppFont">Segoe UI Variable Text, Segoe UI, sans-serif</FontFamily>
-        <SolidColorBrush x:Key="BgDark" Color="#101318" />
-        <SolidColorBrush x:Key="HeaderDark" Color="#151b22" />
-        <SolidColorBrush x:Key="CardDark" Color="#1a1f27" />
+        <LinearGradientBrush x:Key="BgDark" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#153644" Offset="0.0"/>
+            <GradientStop Color="#10192e" Offset="0.5"/>
+            <GradientStop Color="#272343" Offset="1.0"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="HeaderDark" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#80387680" Offset="0.0"/>
+            <GradientStop Color="#6035446c" Offset="0.5"/>
+            <GradientStop Color="#50354166" Offset="1.0"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="CardDark" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#34c0e5ff" Offset="0.0"/>
+            <GradientStop Color="#1785afdd" Offset="0.5"/>
+            <GradientStop Color="#238fa4df" Offset="1.0"/>
+        </LinearGradientBrush>
         <SolidColorBrush x:Key="CardDarkHover" Color="#27272a" />
         <SolidColorBrush x:Key="CardDarker" Color="#101318" />
-        <SolidColorBrush x:Key="BorderDark" Color="#313842" />
+        <SolidColorBrush x:Key="BorderDark" Color="#3ec6e5ff" />
         <SolidColorBrush x:Key="BorderSubtle" Color="#2e2e33" />
-        <SolidColorBrush x:Key="AccentBlue" Color="#3b82f6" />
-        <SolidColorBrush x:Key="AccentLightBlue" Color="#60a5fa" />
+        <SolidColorBrush x:Key="AccentBlue" Color="#168f97" />
+        <SolidColorBrush x:Key="AccentLightBlue" Color="#75efdb" />
         <SolidColorBrush x:Key="TextWhite" Color="#f4f4f5" />
         <SolidColorBrush x:Key="TextMuted" Color="#a1a1aa" />
         <SolidColorBrush x:Key="TextSecondary" Color="#d4d4d8" />
@@ -29,7 +41,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <Grid Background="Transparent" Height="32" VerticalAlignment="Center">
-                            <Border x:Name="SwitchTrack" Width="40" Height="22" CornerRadius="11" Background="#313842" BorderBrush="#52525b" BorderThickness="1">
+                            <Border x:Name="SwitchTrack" Width="40" Height="22" CornerRadius="11" Background="#3ec6e5ff" BorderBrush="#52525b" BorderThickness="1">
                                 <Canvas>
                                     <Ellipse x:Name="SwitchThumb" Width="16" Height="16" Canvas.Left="3" Canvas.Top="2" Fill="#ffffff">
                                         <Ellipse.Effect>
@@ -41,8 +53,8 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="#3b82f6" />
-                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="#60a5fa" />
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="#168f97" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="#75efdb" />
                                 <Setter TargetName="SwitchThumb" Property="Canvas.Left" Value="20" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -58,7 +70,7 @@
         <Style x:Key="ModernSliderStyle" TargetType="Slider">
             <Setter Property="Stylus.IsPressAndHoldEnabled" Value="false"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#3b82f6"/>
+            <Setter Property="Foreground" Value="#168f97"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Template">
@@ -70,7 +82,7 @@
                                     <RepeatButton Command="{x:Static Slider.DecreaseLarge}">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="#3b82f6" Height="6" CornerRadius="3" Margin="0,0,-4,0"/>
+                                                <Border Background="#168f97" Height="6" CornerRadius="3" Margin="0,0,-4,0"/>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -79,7 +91,7 @@
                                     <RepeatButton Command="{x:Static Slider.IncreaseLarge}">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="#313842" Height="6" CornerRadius="3" Margin="-4,0,0,0"/>
+                                                <Border Background="#3ec6e5ff" Height="6" CornerRadius="3" Margin="-4,0,0,0"/>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -89,7 +101,7 @@
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
                                                 <Grid Width="28" Height="28" Background="Transparent">
-                                                    <Ellipse Width="18" Height="18" Fill="#ffffff" Stroke="#3b82f6" StrokeThickness="2" Cursor="Hand" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Ellipse Width="18" Height="18" Fill="#ffffff" Stroke="#168f97" StrokeThickness="2" Cursor="Hand" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                         <Ellipse.Effect>
                                                             <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.3"/>
                                                         </Ellipse.Effect>
@@ -125,7 +137,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="#313842"/>
+                                <Setter TargetName="Border" Property="Background" Value="#3ec6e5ff"/>
                                 <Setter Property="Foreground" Value="#ffffff"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
@@ -139,7 +151,7 @@
 
         <!-- Modern Step Button Style: Height >= 32px -->
         <Style x:Key="StepButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#313842"/>
+            <Setter Property="Background" Value="#3ec6e5ff"/>
             <Setter Property="Foreground" Value="#f4f4f5"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="BorderBrush" Value="#52525b"/>
@@ -175,7 +187,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type Thumb}">
-                        <Border Background="#313842" CornerRadius="3" Margin="2,0" />
+                        <Border Background="#3ec6e5ff" CornerRadius="3" Margin="2,0" />
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -188,7 +200,7 @@
 
         <Style TargetType="{x:Type ScrollBar}">
             <Setter Property="Stylus.IsFlicksEnabled" Value="false" />
-            <Setter Property="Foreground" Value="#313842" />
+            <Setter Property="Foreground" Value="#3ec6e5ff" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Width" Value="8" />
             <Setter Property="Template">

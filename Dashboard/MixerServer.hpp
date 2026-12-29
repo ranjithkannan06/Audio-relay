@@ -24,7 +24,7 @@ class MixerServer : public QTcpServer {
         client->setProperty("done", true);
         QByteArray response = body.isEmpty() ? "HTTP/1.1 400 Bad Request\r\n" : "HTTP/1.1 200 OK\r\n";
         response += "Connection: close\r\nCache-Control: no-store\r\n"
-                    "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
+                    "Content-Security-Policy: default-src 'none'; img-src data:; script-src 'unsafe-inline'; "
                     "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'\r\nContent-Type: ";
         response += html ? "text/html; charset=utf-8" : "application/json";
         client->write(response + "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);

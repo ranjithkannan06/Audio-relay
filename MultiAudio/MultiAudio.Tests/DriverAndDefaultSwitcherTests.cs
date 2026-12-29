@@ -18,7 +18,8 @@ public class DriverAndDefaultSwitcherTests
         // CheckDriver executes without throwing
         bool result = DriverSetup.CheckDriver();
         // Result is boolean (true if VB-CABLE installed on test runner, false otherwise)
-        Assert.IsTrue(result || !result);
+        var checks = SetupChecker.RunChecks();
+        Assert.AreEqual(checks.CableInputPresent && checks.CableOutputPresent, result);
     }
 
     [TestMethod]
@@ -84,13 +85,31 @@ public class DriverAndDefaultSwitcherTests
     [TestMethod]
     public void TestSetupPanel_InstantiationOnStaThread()
     {
+        Exception? failure = null;
         var thread = new Thread(() =>
         {
-            var panel = new SetupPanel();
-            Assert.IsNotNull(panel);
+            try
+            {
+                var app = new MultiAudio.App.App();
+                app.InitializeComponent();
+                using var engine = new MockAudioEngine();
+                var window = new MainWindow(new MainViewModel(engine));
+                foreach (var width in new[] { 440, 590, 1040 })
+                {
+                    window.Width = width;
+                    window.Measure(new System.Windows.Size(width, 640));
+                    window.Arrange(new System.Windows.Rect(0, 0, width, 640));
+                    window.UpdateLayout();
+                    Assert.IsNotNull(window.Content);
+                }
+                window.AllowClose = true;
+                window.Close();
+            }
+            catch (Exception ex) { failure = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(20)));
+        Assert.IsNull(failure, failure?.ToString());
     }
 }

@@ -38,10 +38,10 @@ public class AppSettingsModel
 
 public static class DeviceSettingsStorage
 {
-    private static readonly string SettingsDir = Path.Combine(
+    internal static string SettingsDir { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "MultiAudio");
-    private static readonly string SettingsFilePath = Path.Combine(SettingsDir, "settings.json");
+    private static string SettingsFilePath => Path.Combine(SettingsDir, "settings.json");
     private static readonly object FileLock = new();
     private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
 

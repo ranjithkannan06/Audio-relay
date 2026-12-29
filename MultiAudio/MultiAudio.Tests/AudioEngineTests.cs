@@ -11,7 +11,8 @@ public class AudioEngineTests
     [TestMethod]
     public void TestAudioEngine_LifecycleAndFiltering()
     {
-        using var engine = new AudioEngine();
+        using var engine = new AudioEngine { SyncEndpointVolume = false, AutoAddNewDevices = false };
+        engine.Start();
 
         // Enumerate filtered devices
         var devices = engine.GetDevices();
@@ -43,7 +44,7 @@ public class AudioEngineTests
     [TestMethod]
     public void TestAudioEngine_StartStopAndDiagnostics()
     {
-        using var engine = new AudioEngine();
+        using var engine = new AudioEngine { AutoAddNewDevices = false };
 
         bool diagnosticsReceived = false;
         DiagnosticsSnapshot? receivedSnapshot = null;
@@ -68,7 +69,7 @@ public class AudioEngineTests
     [TestMethod]
     public void TestAudioEngine_DeviceControlMethods()
     {
-        using var engine = new AudioEngine();
+        using var engine = new AudioEngine { AutoAddNewDevices = false };
         engine.Start();
 
         var devices = engine.GetDevices();
@@ -105,7 +106,7 @@ public class AudioEngineTests
         {
             try
             {
-                engine = new AudioEngine();
+                engine = new AudioEngine { AutoAddNewDevices = false };
                 engine.Start();
             }
             catch (Exception ex)
@@ -150,7 +151,7 @@ public class AudioEngineTests
         Assert.IsTrue(AudioFormatHelper.IsFloatFormat(extFloat));
         Assert.IsFalse(AudioFormatHelper.IsFloatFormat(pcm16));
 
-        using var engine = new AudioEngine();
+        using var engine = new AudioEngine { AutoAddNewDevices = false };
         engine.Start();
         Thread.Sleep(300);
 

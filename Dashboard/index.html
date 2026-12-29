@@ -5,8 +5,22 @@
 <title>MultiAudio · Bluetooth mixer</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--accent:#70e5c0;--line:#313842;--muted:#a3afbe}
-body{margin:0;background:#101318;color:#f3f6fa;font:15px/1.5 system-ui,sans-serif}
+ :root{color-scheme:dark;--accent:#75efdb;--line:#c6e5ff28;--muted:#b1c3d8}
+html{min-height:100%;background:#090f1e}
+body:before{content:"";position:fixed;inset:0;z-index:-1;background:
+ radial-gradient(ellipse 65% 75% at 4% 24%,#11526299,transparent),
+ radial-gradient(ellipse 48% 70% at 95% 52%,#5744a875,transparent),
+ radial-gradient(ellipse 35% 42% at 40% 90%,#193d6f70,transparent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+header span{display:flex;align-items:center;gap:8px;border:1px solid var(--line);padding:6px 13px;border-radius:30px;background:#ffffff08}
+header span:before{content:"";width:7px;height:7px;border-radius:50%;background:#94a3b8}
+body.connected header span:before{background:var(--accent);box-shadow:0 0 13px var(--accent)}
+article .row:before{content:"";width:34px;height:34px;flex:none;background:var(--accent);
+ mask:center / 25px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M5 6l13 12-6 4V2l6 4L5 18'/%3E%3C/svg%3E")}
+#master .row:before{mask:none;width:25px;height:24px;clip-path:polygon(0 36%,12% 36%,12% 68%,0 68%,0 36%,24% 36%,24% 13%,36% 13%,36% 88%,24% 88%,24% 36%,48% 36%,48% 0,60% 0,60% 100%,48% 100%,48% 36%,72% 36%,72% 24%,84% 24%,84% 76%,72% 76%,72% 36%)}
+@media(max-width:420px){article .row:before{display:none}}
+@media(prefers-reduced-transparency:reduce){main article,main #master article{background:#182335}}
+body{margin:0;color:#f3f6fa;font:15px/1.5 system-ui,sans-serif}
 main{width:min(1040px,92%);margin:auto;padding-bottom:60px}
 header,.row,label,footer{display:flex;align-items:center;gap:14px}
 header,footer{justify-content:space-between;padding:22px 0;color:var(--muted);font-size:13px}
@@ -17,24 +31,30 @@ h1{font-size:clamp(26px,5vw,40px);letter-spacing:-.045em;margin:36px 0 4px}
 h2{font-size:18px;letter-spacing:-.02em;margin:0;flex:1;overflow-wrap:anywhere}
 p{margin:0;color:var(--muted)}
 section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px}
-article,#empty{background:#1a1f27;padding:clamp(16px,3vw,26px);border:1px solid var(--line);border-radius:18px;min-width:0}
-#master article{margin:26px 0 30px;background:linear-gradient(110deg,#1c3335,#192229);border-color:#314649}
+article,#empty{background:linear-gradient(125deg,#e2efff15,#d3ddff08);backdrop-filter:blur(26px) saturate(130%);box-shadow:inset 0 1px #fff1,0 18px 50px #0002;padding:clamp(16px,3vw,26px);border:1px solid var(--line);border-radius:18px;min-width:0}
+#master article{margin:26px 0 30px;background:linear-gradient(110deg,#47dacf23,#729bfd1c);border-color:#98f6ff40}
 #heading{margin:0 0 14px}
 label{margin-top:20px;color:#c1cbd6;font-size:14px;gap:10px}
 label span{min-width:52px}
 input{flex:1;min-width:0;width:100%;height:28px;accent-color:var(--accent);cursor:pointer}
 output{min-width:60px;text-align:right;font-variant-numeric:tabular-nums;color:white}
-button{cursor:pointer;font:inherit;font-weight:600;font-size:13px;padding:10px 15px;background:#252d37;color:#dae2ed;border:1px solid #414b58;border-radius:10px}
+button{cursor:pointer;font:inherit;font-weight:600;font-size:13px;padding:10px 15px;background:#d1ecff0d;color:#dae2ed;border:1px solid #c7e3ff38;border-radius:10px}
 button:hover{border-color:var(--accent)}
-button[aria-pressed=true]{background:#65dcb5;color:#092a22;border-color:transparent}
+button[aria-pressed=true]{background:var(--accent);color:#092a22;border-color:transparent}
 button.mute[aria-pressed=true]{background:#ffd095;color:#291908}
-small{display:block;color:var(--muted);margin-top:6px}
+small{display:block;letter-spacing:.02em;color:var(--muted);margin-top:6px}
 #error{color:#ffc584;margin:10px 0}
 [hidden]{display:none}
 @media(max-width:480px){.row{gap:8px;flex-wrap:wrap}button{padding:10px}header{font-size:12px}h2{min-width:110px}}
+input{appearance:none;background:transparent;margin:0}
+input::-webkit-slider-runnable-track{height:6px;border-radius:9px;background:linear-gradient(to right,var(--accent) var(--fill),#d1e5ff26 var(--fill))}
+input::-webkit-slider-thumb{appearance:none;background:#efffff;box-shadow:0 0 0 4px #72edd72e,0 2px 5px #07162480;width:15px;height:15px;border-radius:50%;margin-top:-4.5px}
+input::-moz-range-track{height:6px;border-radius:9px;background:#d1e5ff26}
+input::-moz-range-progress{height:6px;border-radius:9px;background:var(--accent)}
+input:disabled,button:disabled{opacity:.55}
 </style>
 <main>
-<header><strong><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M3 13v6m6-12v18M16 3v26m7-20v14m6-10v6"/></svg>MultiAudio</strong>Local dashboard</header>
+<header><strong><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M3 13v6m6-12v18M16 3v26m7-20v14m6-10v6"/></svg>MultiAudio</strong><span>Local dashboard</span></header>
 <h1>Bluetooth mixer</h1>
 <p id="status" role="status">Connecting to MultiAudio…</p>
 <p id="error" role="alert"></p>
@@ -88,7 +108,11 @@ function card(d){
     input.type='range'
     input.max=max
     const out=make('output',label)
-    const update=()=>out.textContent=input.value+unit
+    const update=()=>{
+      out.textContent=input.value+unit
+      input.setAttribute('aria-valuetext',out.textContent)
+      input.style.setProperty('--fill',100*input.value/max+'%')
+    }
     input.oninput=()=>{update();change(field,Number(input.value))}
     fields.push(v=>{
       if(!input.matches(':active'))input.value=v[field]
@@ -105,6 +129,8 @@ function card(d){
   }}
 }
 function render(s){
+  document.body.classList.add('connected')
+  for(const b of document.querySelectorAll('input,button'))b.disabled=false
   $('status').textContent=s.status
   $('empty').hidden=s.devices.length>0
   $('heading').textContent='Connected devices · '+s.devices.length
@@ -131,6 +157,8 @@ async function sync(){
       $('error').textContent=''
     }while(pending.size)
   }catch{
+    document.body.classList.remove('connected')
+    for(const b of document.querySelectorAll('input,button'))b.disabled=true
     pending.clear()
     $('error').textContent='Couldn’t sync controls. Reopen the dashboard from MultiAudio if this continues.'
     $('status').textContent='Connection interrupted'

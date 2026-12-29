@@ -57,7 +57,7 @@ internal interface IPolicyConfigModern
 
 public static class DefaultDeviceSwitcher
 {
-    private const string MultiAudioRegistryPath = @"Software\MultiAudio";
+    internal static string MultiAudioRegistryPath { get; set; } = @"Software\MultiAudio";
     private const string PreviousDefaultValueName = "PreviousDefaultDevice";
     private const string RestoreOnExitValueName = "RestorePreviousOutputOnExit";
 

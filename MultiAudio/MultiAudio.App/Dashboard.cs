@@ -67,7 +67,7 @@ public sealed class Dashboard(MainViewModel model, Dispatcher dispatcher)
         var res = context.Response;
         var host = $"127.0.0.1:{context.Connection.LocalPort}";
         res.Headers.CacheControl = "no-store";
-        res.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
+        res.Headers["Content-Security-Policy"] = "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
         if (req.Host.Value != host) { res.StatusCode = 403; return; }
         if (req.Method == "GET" && req.Path == "/")
         {

@@ -43,7 +43,7 @@ QIcon CreateAppIcon() {
     p.setRenderHint(QPainter::Antialiasing, true);
 
     p.setBrush(QColor("#101318"));
-    p.setPen(QPen(QColor("#3b82f6"), 4));
+    p.setPen(QPen(QColor("#23b7b0"), 4));
     p.drawEllipse(4, 4, 56, 56);
 
     p.setPen(Qt::NoPen);
@@ -63,7 +63,7 @@ QString StateBadgeStyle(DeviceStreamingState st, bool routingActive) {
         fg = "#f59e0b";
         bg = "rgba(245,158,11,35)";
     } else if (st == DeviceStreamingState::Gated || st == DeviceStreamingState::Disconnected) {
-        fg = "#a1a1aa";
+        fg = "#bdcde0";
         bg = "rgba(161,161,170,35)";
     } else if (st == DeviceStreamingState::Resetting || st == DeviceStreamingState::Stalled) {
         fg = "#f59e0b";
@@ -78,30 +78,32 @@ QString StateBadgeStyle(DeviceStreamingState st, bool routingActive) {
 QString DarkStylesheet() {
     return R"(
         QWidget {
-            background-color: #101318;
+            background-color: transparent;
             color: #f4f4f5;
             font-family: "Segoe UI", "Inter", "Ubuntu", sans-serif;
             font-size: 13px;
         }
+        QMainWindow {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #153644,stop:0.55 #10192e,stop:1 #272343);}
+        QMenu,QToolTip {background:#15253a;color:white;}
         QFrame#Card {
-            background-color: #1a1f27;
-            border: 1px solid #313842;
-            border-radius: 8px;
+            background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(192,229,255,45),stop:1 rgba(143,164,223,25));
+            border: 1px solid rgba(198,229,255,48);
+            border-radius: 14px;
         }
         QFrame#HeaderBar {
-            background-color: #1c1c20;
-            border-bottom: 1px solid #313842;
+            background-color:rgba(92,181,202,24);
+            border-bottom: 1px solid rgba(198,229,255,48);
         }
         QPushButton {
             background-color: #27272a;
-            border: 1px solid #313842;
+            border: 1px solid rgba(198,229,255,48);
             border-radius: 6px;
             padding: 5px 10px;
             color: #f4f4f5;
             font-weight: 600;
         }
         QPushButton:hover {
-            background-color: #313842;
+            background-color: rgba(198,229,255,48);
         }
         QPushButton#ToolBtn {
             background-color: transparent;
@@ -112,24 +114,24 @@ QString DarkStylesheet() {
             border-radius: 6px;
         }
         QPushButton#ToolBtn:hover {
-            background-color: #313842;
+            background-color: rgba(198,229,255,48);
         }
         QSlider::groove:horizontal {
             height: 6px;
-            background: #313842;
+            background: rgba(198,229,255,48);
             border-radius: 3px;
         }
         QSlider::sub-page:horizontal {
-            background: #3b82f6;
+            background: #23b7b0;
             border-radius: 3px;
         }
         QSlider::handle:horizontal {
             background: #ffffff;
-            border: 2px solid #3b82f6;
+            border: 2px solid #23b7b0;
             width: 14px;
             height: 14px;
             margin: -5px 0;
-            border-radius: 8px;
+            border-radius: 14px;
         }
         QProgressBar {
             background-color: #27272a;
@@ -143,7 +145,7 @@ QString DarkStylesheet() {
         }
         QLineEdit {
             background-color: #101318;
-            border: 1px solid #313842;
+            border: 1px solid rgba(198,229,255,48);
             border-radius: 4px;
             padding: 3px 6px;
             color: #f4f4f5;
@@ -156,7 +158,7 @@ QString DarkStylesheet() {
             width: 7px;
         }
         QScrollBar::handle:vertical {
-            background: #313842;
+            background: rgba(198,229,255,48);
             border-radius: 3px;
             min-height: 20px;
         }
@@ -228,7 +230,7 @@ public:
         volPctLbl_->setStyleSheet("font-weight: 600; background: transparent;");
         effectiveLbl_ = new QLabel();
         effectiveLbl_->setAlignment(Qt::AlignRight);
-        effectiveLbl_->setStyleSheet("color: #a1a1aa; font-size: 10px; background: transparent;");
+        effectiveLbl_->setStyleSheet("color: #bdcde0; font-size: 10px; background: transparent;");
         readoutCol->addWidget(volPctLbl_);
         readoutCol->addWidget(effectiveLbl_);
 
@@ -247,7 +249,7 @@ public:
         // Row 3: Delay -5 / input / +5 and Reset
         auto* delayRow = new QHBoxLayout();
         auto* delayLbl = new QLabel("Delay:");
-        delayLbl->setStyleSheet("color: #a1a1aa; font-size: 12px; background: transparent;");
+        delayLbl->setStyleSheet("color: #bdcde0; font-size: 12px; background: transparent;");
 
         auto* minusBtn = new QPushButton("-5");
         minusBtn->setFixedWidth(36);
@@ -256,7 +258,7 @@ public:
         delayEdit_->setAlignment(Qt::AlignCenter);
         delayEdit_->setValidator(new QIntValidator(0, 500, delayEdit_));
         auto* msLbl = new QLabel("ms");
-        msLbl->setStyleSheet("color: #a1a1aa; font-size: 12px; background: transparent;");
+        msLbl->setStyleSheet("color: #bdcde0; font-size: 12px; background: transparent;");
         auto* plusBtn = new QPushButton("+5");
         plusBtn->setFixedWidth(36);
 
@@ -300,7 +302,7 @@ public:
         // Row 4: Format + Target badge
         auto* metaRow = new QHBoxLayout();
         formatLbl_ = new QLabel(QString("%1 kHz, float32").arg(info.sampleRate / 1000.0, 0, 'f', 1));
-        formatLbl_->setStyleSheet("color: #a1a1aa; font-size: 11px; background: transparent;");
+        formatLbl_->setStyleSheet("color: #bdcde0; font-size: 11px; background: transparent;");
         targetLbl_ = new QLabel();
         targetLbl_->setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 600; background: transparent;");
         metaRow->addWidget(formatLbl_);
@@ -449,7 +451,8 @@ void MainWindow::BuildUi() {
     outer->setContentsMargins(1, 1, 1, 1);
 
     auto* borderFrame = new QFrame();
-    borderFrame->setStyleSheet("QFrame { border: 1px solid #313842; border-radius: 8px; }");
+    borderFrame->setObjectName("Shell");
+    borderFrame->setStyleSheet("QFrame#Shell { border: 1px solid rgba(198,229,255,48); border-radius: 14px; }");
     auto* frameLayout = new QVBoxLayout(borderFrame);
     frameLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -601,9 +604,9 @@ QWidget* MainWindow::BuildMainPage() {
     // Output devices header
     auto* devHdr = new QHBoxLayout();
     auto* devTitle = new QLabel("BLUETOOTH OUTPUTS");
-    devTitle->setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 700;");
+    devTitle->setStyleSheet("color: #bdcde0; font-size: 11px; font-weight: 700;");
     devicesCountLbl_ = new QLabel("0 available");
-    devicesCountLbl_->setStyleSheet("color: #a1a1aa; font-size: 11px;");
+    devicesCountLbl_->setStyleSheet("color: #bdcde0; font-size: 11px;");
     devHdr->addWidget(devTitle);
     devHdr->addStretch(1);
     devHdr->addWidget(devicesCountLbl_);
@@ -730,7 +733,7 @@ QWidget* MainWindow::BuildSettingsPage() {
         "• Closing the window keeps MultiAudio active in the tray.\n"
         "• Add delay to the speaker that plays early.");
     facts->setWordWrap(true);
-    facts->setStyleSheet("color: #a1a1aa; font-size: 12px;");
+    facts->setStyleSheet("color: #bdcde0; font-size: 12px;");
     body->addWidget(facts);
 
     auto* quitBtn = new QPushButton("Exit MultiAudio Completely");
