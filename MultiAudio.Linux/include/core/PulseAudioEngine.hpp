@@ -107,6 +107,7 @@ private:
     void RequestDebouncedRefresh();
     void FlushSavedSettingsLocked();
 
+    std::recursive_mutex connectionMutex_;
     mutable std::mutex stateMutex_;
     mutable std::mutex settingsMutex_;
 

@@ -543,6 +543,8 @@ void PulseAudioEngine::Stop(bool allowRestore) {
 }
 
 void PulseAudioEngine::ConnectPulseContext() {
+    std::lock_guard<std::recursive_mutex> guard(connectionMutex_);
+    rawContextState_.store(PA_CONTEXT_UNCONNECTED);
     mainloop_ = pa_threaded_mainloop_new();
     if (!mainloop_) {
         std::lock_guard<std::mutex> lk(stateMutex_);
@@ -618,6 +620,7 @@ void PulseAudioEngine::ConnectPulseContext() {
 }
 
 void PulseAudioEngine::DisconnectPulseContext() {
+    std::lock_guard<std::recursive_mutex> guard(connectionMutex_);
     if (!mainloop_) return;
 
     pa_threaded_mainloop_lock(mainloop_);
@@ -943,6 +946,7 @@ void PulseAudioEngine::RequestDebouncedRefresh() {
 }
 
 void PulseAudioEngine::RefreshDevices() {
+    std::lock_guard<std::recursive_mutex> guard(connectionMutex_);
     if (!mainloop_ || !context_ || !daemonConnected_.load()) return;
     pa_threaded_mainloop_lock(mainloop_);
     if (pa_context_get_state(context_) == PA_CONTEXT_READY) {
@@ -954,6 +958,7 @@ void PulseAudioEngine::RefreshDevices() {
 }
 
 bool PulseAudioEngine::SetupVirtualSinkAndDefault() {
+    std::lock_guard<std::recursive_mutex> guard(connectionMutex_);
     if (!mainloop_ || !context_ || !daemonConnected_.load()) return false;
 
     if (!virtualSinkFound_.load()) {
@@ -972,6 +977,7 @@ bool PulseAudioEngine::SetupVirtualSinkAndDefault() {
 }
 
 bool PulseAudioEngine::MakeVirtualSinkDefault() {
+    std::lock_guard<std::recursive_mutex> guard(connectionMutex_);
     if (!mainloop_ || !context_ || !daemonConnected_.load()) return false;
     pa_threaded_mainloop_lock(mainloop_);
     bool ok = false;
@@ -988,6 +994,7 @@ bool PulseAudioEngine::MakeVirtualSinkDefault() {
 }
 
 bool PulseAudioEngine::RestorePreviousDefaultSink() {
+    std::lock_guard<std::recursive_mutex> guard(connectionMutex_);
     if (!mainloop_ || !context_ || !daemonConnected_.load()) return false;
     std::string prev;
     {
@@ -1010,6 +1017,8 @@ bool PulseAudioEngine::RestorePreviousDefaultSink() {
 }
 
 void PulseAudioEngine::MonitorLoop() {
+    auto retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    bool resumeRouting = false;
     auto nextDiag = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     while (!stopRequested_.load()) {
         std::unique_lock<std::mutex> lk(cvMutex_);
@@ -1020,6 +1029,27 @@ void PulseAudioEngine::MonitorLoop() {
         bool doRefresh = refreshPending_ && now >= refreshDeadline_;
         if (doRefresh) refreshPending_ = false;
         lk.unlock();
+
+        if (!daemonConnected_.load() && now >= retryAt) {
+            std::lock_guard<std::recursive_mutex> guard(connectionMutex_);
+            resumeRouting = resumeRouting || virtualSinkDefault_.load();
+            DisconnectPulseContext();
+            stagingSinks_.clear();
+            loadedModuleIdx_ = PA_INVALID_INDEX;
+            virtualSinkDefault_.store(false);
+            virtualSinkFound_.store(false);
+            currentCaptureRms_.store(0);
+            if (devicesChangedCb_) devicesChangedCb_();
+            if (stopRequested_.load()) break;
+            ConnectPulseContext();
+            retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        }
+        if (resumeRouting && daemonConnected_.load() && !stopRequested_.load() && virtualSinkFound_.load()) {
+            resumeRouting = !MakeVirtualSinkDefault();
+        } else if (resumeRouting && daemonConnected_.load() && now >= retryAt && !stopRequested_.load()) {
+            resumeRouting = !SetupVirtualSinkAndDefault();
+            retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        }
 
         if (doRefresh) {
             RefreshDevices();

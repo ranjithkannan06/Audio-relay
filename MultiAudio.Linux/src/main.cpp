@@ -40,9 +40,8 @@ bool TryNotifyExistingInstance(const std::string& sockPath) {
     std::strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
 
     if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-        const char msg[] = "SHOW";
-        ssize_t written = write(fd, msg, sizeof(msg));
-        (void)written;
+        // The listener raises the window on accept and closes immediately.
+        // Writing a payload here races that close and can cause SIGPIPE.
         close(fd);
         return true;
     }
@@ -162,10 +161,11 @@ int main(int argc, char* argv[]) {
     app.setApplicationName("MultiAudio");
 
     auto engine = std::make_shared<multiaudio::PulseAudioEngine>();
-    engine->Start();
+
     // Do not redirect desktop sound before the user chooses Set up.
 
     multiaudio::MainWindow win(engine);
+    engine->Start();
 
     std::unique_ptr<QSocketNotifier> ipcNotifier;
     if (listenFd >= 0) {
