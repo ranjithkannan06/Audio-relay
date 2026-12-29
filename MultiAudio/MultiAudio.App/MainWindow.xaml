@@ -9,7 +9,7 @@
         Width="590" Height="710"
         MinWidth="440" MinHeight="320"
         WindowStyle="None" 
-        ResizeMode="CanResize" 
+        ResizeMode="CanResize"
         ShowInTaskbar="True" 
         Topmost="False"
         Background="{StaticResource BgDark}"
@@ -106,7 +106,7 @@
 
                             <!-- Title & Status Chip -->
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock TextWrapping="Wrap" Text="MultiAudio" 
+                                <TextBlock TextWrapping="Wrap" Text="MultiAudio"
                                            FontWeight="SemiBold" 
                                            FontSize="17" 
                                            Foreground="#f4f4f5" 
@@ -123,7 +123,7 @@
                                         Cursor="Hand"
                                         ToolTip="Click to toggle setup checks"
                                         MouseLeftButtonDown="OnStatusChipClick">
-                                    <TextBlock TextWrapping="Wrap" Text="{Binding StatusChipText}" 
+                                    <TextBlock TextWrapping="Wrap" Text="{Binding StatusChipText}"
                                                Foreground="{Binding StatusChipForeground}" 
                                                FontSize="11" 
                                                FontWeight="SemiBold"/>
@@ -208,11 +208,11 @@
 
                         <!-- OUTPUT DEVICE LIST HEADER -->
                         <Grid Margin="0,0,0,8">
-                            <TextBlock TextWrapping="Wrap" Text="BLUETOOTH OUTPUTS" 
+                            <TextBlock TextWrapping="Wrap" Text="BLUETOOTH OUTPUTS"
                                        FontSize="12" 
                                        FontWeight="SemiBold" 
                                        Foreground="#a1a1aa"/>
-                            <TextBlock TextWrapping="Wrap" Text="{Binding Devices.Count, StringFormat='{}{0} available'}" 
+                            <TextBlock TextWrapping="Wrap" Text="{Binding Devices.Count, StringFormat='{}{0} available'}"
                                        HorizontalAlignment="Right" 
                                        FontSize="12" 
                                        Foreground="#a1a1aa"/>
@@ -276,7 +276,7 @@
                                                         Padding="8,3" 
                                                         VerticalAlignment="Center"
                                                         ToolTip="{Binding LastError}">
-                                                    <TextBlock TextWrapping="Wrap" Text="{Binding StateText}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding StateText}"
                                                                Foreground="{Binding StateBrush}" 
                                                                FontSize="11" 
                                                                FontWeight="SemiBold"/>
@@ -307,12 +307,12 @@
                                                         VerticalAlignment="Center"/>
 
                                                 <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                    <TextBlock TextWrapping="Wrap" Text="{Binding VolumePercentText}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding VolumePercentText}"
                                                                Foreground="#f4f4f5" 
                                                                FontSize="13" 
                                                                FontWeight="Medium" 
                                                                HorizontalAlignment="Right"/>
-                                                    <TextBlock TextWrapping="Wrap" Text="{Binding EffectiveLevelText}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding EffectiveLevelText}"
                                                                Foreground="#a1a1aa" 
                                                                FontSize="10" 
                                                                HorizontalAlignment="Right"
@@ -338,7 +338,7 @@
 
                                                 <!-- Delay Box -->
                                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock TextWrapping="Wrap" Text="Delay:" 
+                                                    <TextBlock TextWrapping="Wrap" Text="Delay:"
                                                                Foreground="#a1a1aa" 
                                                                FontSize="12" 
                                                                FontWeight="Medium"
@@ -364,7 +364,7 @@
                                                              FontSize="13"
                                                              FontWeight="Medium"/>
 
-                                                    <TextBlock TextWrapping="Wrap" Text="ms" 
+                                                    <TextBlock TextWrapping="Wrap" Text="ms"
                                                                Foreground="#a1a1aa" 
                                                                FontSize="12" 
                                                                VerticalAlignment="Center" 
@@ -395,14 +395,14 @@
                                             <!-- Row 4: Latency labels and buffer target bottom row -->
                                             <WrapPanel VerticalAlignment="Center">
                                                 <!-- Format label -->
-                                                <TextBlock TextWrapping="Wrap" Text="{Binding FormatLabel}" 
+                                                <TextBlock TextWrapping="Wrap" Text="{Binding FormatLabel}"
                                                            Foreground="#a1a1aa" 
                                                            FontSize="11" 
                                                            VerticalAlignment="Center" 
                                                            Margin="0,0,10,0"/>
 
                                                 <!-- Buffer target auto label -->
-                                                <TextBlock TextWrapping="Wrap" Text="{Binding BufferTargetText}" 
+                                                <TextBlock TextWrapping="Wrap" Text="{Binding BufferTargetText}"
                                                            Foreground="#38bdf8" 
                                                            FontSize="11" 
                                                            FontWeight="Medium"
@@ -416,7 +416,7 @@
                                                         CornerRadius="4" 
                                                         Padding="6,2" 
                                                         Margin="0,0,8,0">
-                                                    <TextBlock TextWrapping="Wrap" Text="{Binding DriverLatencyBadge}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding DriverLatencyBadge}"
                                                                Foreground="#a1a1aa" 
                                                                FontSize="11"/>
                                                 </Border>
@@ -448,7 +448,7 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Path Data="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z" 
                                               Fill="#38bdf8" Width="14" Height="14" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                        <TextBlock TextWrapping="Wrap" Text="Diagnostics &amp; Buffer Health (~1 Hz)" 
+                                        <TextBlock TextWrapping="Wrap" Text="Diagnostics &amp; Buffer Health (~1 Hz)"
                                                    FontWeight="SemiBold" 
                                                    FontSize="12" 
                                                    Foreground="#f4f4f5" 
@@ -613,7 +613,7 @@
                                 <Path Data="M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z" 
                                       Fill="#f4f4f5" Width="14" Height="14" Stretch="Uniform"/>
                             </Button>
-                            <TextBlock TextWrapping="Wrap" Text="Settings" 
+                            <TextBlock TextWrapping="Wrap" Text="Settings"
                                        FontSize="16" 
                                        FontWeight="SemiBold" 
                                        Foreground="#f4f4f5" 
@@ -736,7 +736,7 @@
 
                                     <StackPanel Margin="0,0,0,12">
                                         <TextBlock TextWrapping="Wrap" Text="2. Align speakers with delay" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
-                                        <TextBlock Text="If one speaker plays early, increase its delay in small steps until the speakers sound aligned." 
+                                        <TextBlock Text="If one speaker plays early, increase its delay in small steps until the speakers sound aligned."
                                                    FontSize="12" Foreground="#d4d4d8" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="16"/>
                                     </StackPanel>
 

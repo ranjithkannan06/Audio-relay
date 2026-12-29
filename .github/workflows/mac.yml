@@ -1,0 +1,16 @@
+name: Build macOS Bluetooth mixer
+on:
+  workflow_dispatch:
+  push:
+    paths: ['MultiAudio.Mac/**', 'Dashboard/**', '.github/workflows/mac.yml']
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install qt
+      - run: bash MultiAudio.Mac/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MultiAudio-macOS
+          path: dist/macos/MultiAudio.zip

@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.21)
+project(MultiAudio LANGUAGES CXX OBJCXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_OBJCXX_STANDARD 17)
+set(CMAKE_AUTORCC ON)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+add_executable(MultiAudio MACOSX_BUNDLE main.mm ../Dashboard/mixer.qrc)
+target_link_libraries(MultiAudio PRIVATE Qt6::Widgets Qt6::Network "-framework CoreAudio" "-framework Foundation")
+target_compile_options(MultiAudio PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+set_target_properties(MultiAudio PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER "app.multiaudio.mixer"
+    MACOSX_BUNDLE_BUNDLE_NAME MultiAudio MACOSX_BUNDLE_BUNDLE_VERSION 1)
