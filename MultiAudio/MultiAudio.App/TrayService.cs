@@ -36,6 +36,7 @@ public class TrayService : IDisposable
         var exitItem = new ToolStripMenuItem("Exit MultiAudio", null, (s, e) => ExitApp());
 
         contextMenu.Items.Add(openItem);
+        contextMenu.Items.Add("Open dashboard", null, (_, _) => ((App)App.Current).Mixer?.Open());
         contextMenu.Items.Add(settingsItem);
         contextMenu.Items.Add(new ToolStripSeparator());
         contextMenu.Items.Add(exitItem);

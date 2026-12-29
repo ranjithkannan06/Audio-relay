@@ -38,8 +38,8 @@ public static class InstallerEngine
     {
         return await Task.Run(() =>
         {
-            reportProgress("Closing any running MultiAudio processes...");
-            StopRunningApp();
+            reportProgress("Checking for a running copy...");
+            CheckAppClosed();
 
             Directory.CreateDirectory(InstallDirectory);
 
@@ -53,9 +53,7 @@ public static class InstallerEngine
             ConfigureAutoStart(startWithWindows);
             RegisterUninstallMetadata();
 
-            reportProgress("Configuring Windows Firewall rule (Private network)...");
             RunNetsh($"advfirewall firewall delete rule name=\"{AppName}\" program=\"{InstalledExePath}\"");
-            RunNetsh($"advfirewall firewall add rule name=\"{AppName}\" dir=in action=allow program=\"{InstalledExePath}\" profile=private enable=yes");
 
             bool restartRequired = false;
             if (installDriver)
@@ -96,8 +94,8 @@ public static class InstallerEngine
     {
         return await Task.Run(() =>
         {
-            reportProgress("Stopping MultiAudio...");
-            StopRunningApp();
+            reportProgress("Checking for a running copy...");
+            CheckAppClosed();
 
             if (File.Exists(InstalledExePath))
             {
@@ -162,18 +160,16 @@ public static class InstallerEngine
         }
     }
 
-    private static void StopRunningApp()
+    private static void CheckAppClosed()
     {
         foreach (var proc in Process.GetProcessesByName("MultiAudio"))
         {
-            try
+            using (proc)
             {
-                proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(3000);
+                if (string.Equals(proc.MainModule?.FileName, InstalledExePath, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Choose Exit MultiAudio from the system tray, then try again.");
             }
-            catch { }
         }
-        Thread.Sleep(350);
     }
 
     private static void CreateShortcuts(bool createDesktopShortcut)
@@ -256,7 +252,8 @@ public static class InstallerEngine
     {
         try
         {
-            using var key = Registry.LocalMachine.CreateSubKey(RunRegKey);
+            RemoveAutoStartEntries();
+            using var key = Registry.CurrentUser.CreateSubKey(RunRegKey);
             if (enabled)
             {
                 key?.SetValue(AppName, $"\"{InstalledExePath}\" --minimized", RegistryValueKind.String);

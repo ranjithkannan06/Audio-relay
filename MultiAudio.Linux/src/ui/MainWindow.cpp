@@ -1,3 +1,4 @@
+#include "../../../Dashboard/MixerServer.hpp"
 #include "ui/MainWindow.hpp"
 
 #include <QApplication>
@@ -41,7 +42,7 @@ QIcon CreateAppIcon() {
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    p.setBrush(QColor("#18181b"));
+    p.setBrush(QColor("#101318"));
     p.setPen(QPen(QColor("#3b82f6"), 4));
     p.drawEllipse(4, 4, 56, 56);
 
@@ -77,30 +78,30 @@ QString StateBadgeStyle(DeviceStreamingState st, bool routingActive) {
 QString DarkStylesheet() {
     return R"(
         QWidget {
-            background-color: #18181b;
+            background-color: #101318;
             color: #f4f4f5;
             font-family: "Segoe UI", "Inter", "Ubuntu", sans-serif;
             font-size: 13px;
         }
         QFrame#Card {
-            background-color: #202024;
-            border: 1px solid #3f3f46;
+            background-color: #1a1f27;
+            border: 1px solid #313842;
             border-radius: 8px;
         }
         QFrame#HeaderBar {
             background-color: #1c1c20;
-            border-bottom: 1px solid #3f3f46;
+            border-bottom: 1px solid #313842;
         }
         QPushButton {
             background-color: #27272a;
-            border: 1px solid #3f3f46;
+            border: 1px solid #313842;
             border-radius: 6px;
             padding: 5px 10px;
             color: #f4f4f5;
             font-weight: 600;
         }
         QPushButton:hover {
-            background-color: #3f3f46;
+            background-color: #313842;
         }
         QPushButton#ToolBtn {
             background-color: transparent;
@@ -111,11 +112,11 @@ QString DarkStylesheet() {
             border-radius: 6px;
         }
         QPushButton#ToolBtn:hover {
-            background-color: #3f3f46;
+            background-color: #313842;
         }
         QSlider::groove:horizontal {
             height: 6px;
-            background: #3f3f46;
+            background: #313842;
             border-radius: 3px;
         }
         QSlider::sub-page:horizontal {
@@ -141,8 +142,8 @@ QString DarkStylesheet() {
             border-radius: 2px;
         }
         QLineEdit {
-            background-color: #18181b;
-            border: 1px solid #3f3f46;
+            background-color: #101318;
+            border: 1px solid #313842;
             border-radius: 4px;
             padding: 3px 6px;
             color: #f4f4f5;
@@ -155,7 +156,7 @@ QString DarkStylesheet() {
             width: 7px;
         }
         QScrollBar::handle:vertical {
-            background: #3f3f46;
+            background: #313842;
             border-radius: 3px;
             min-height: 20px;
         }
@@ -186,6 +187,8 @@ public:
 
         nameLbl_ = new QLabel(QString::fromStdString(info.name));
         nameLbl_->setStyleSheet("font-weight: 600; font-size: 14px; background: transparent;");
+        nameLbl_->setWordWrap(true);
+        nameLbl_->setTextFormat(Qt::PlainText);
         nameLbl_->setMinimumWidth(80);
         nameLbl_->setToolTip(nameLbl_->text());
 
@@ -378,10 +381,8 @@ MainWindow::MainWindow(std::shared_ptr<PulseAudioEngine> engine, QWidget* parent
     : QMainWindow(parent), engine_(std::move(engine)) {
     setWindowTitle("MultiAudio");
     setWindowIcon(CreateAppIcon());
-    setFixedWidth(430);
-    setMaximumHeight(680);
-    // Normal desktop window behavior (taskbar + Alt+Tab + drops behind other windows cleanly)
-    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    setMinimumSize(420, 340);
+    resize(590, 710);
     setStyleSheet(DarkStylesheet());
 
     BuildUi();
@@ -392,6 +393,7 @@ MainWindow::MainWindow(std::shared_ptr<PulseAudioEngine> engine, QWidget* parent
 
     auto* menu = new QMenu(this);
     menu->addAction("Open MultiAudio", this, &MainWindow::ShowAndFocus);
+    menu->addAction("Open dashboard", this, &MainWindow::OpenDashboard);
     menu->addAction("Settings", this, &MainWindow::OpenSettingsView);
     menu->addSeparator();
     menu->addAction("Exit MultiAudio", this, &MainWindow::ExitCompletely);
@@ -447,7 +449,7 @@ void MainWindow::BuildUi() {
     outer->setContentsMargins(1, 1, 1, 1);
 
     auto* borderFrame = new QFrame();
-    borderFrame->setStyleSheet("QFrame { border: 1px solid #3f3f46; border-radius: 8px; }");
+    borderFrame->setStyleSheet("QFrame { border: 1px solid #313842; border-radius: 8px; }");
     auto* frameLayout = new QVBoxLayout(borderFrame);
     frameLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -499,24 +501,12 @@ QWidget* MainWindow::BuildMainPage() {
         pageStack_->setCurrentIndex(1);
     });
 
-    auto* minBtn = new QPushButton("—");
-    minBtn->setObjectName("ToolBtn");
-    minBtn->setToolTip("Minimize to Taskbar");
-    connect(minBtn, &QPushButton::clicked, this, &QWidget::showMinimized);
-
-    auto* closeBtn = new QPushButton("✕");
-    closeBtn->setObjectName("ToolBtn");
-    closeBtn->setToolTip("Close to System Tray");
-    connect(closeBtn, &QPushButton::clicked, this, &QWidget::hide);
-
     topBar->addWidget(titleLbl);
     topBar->addSpacing(8);
     topBar->addWidget(statusChipBtn_);
     topBar->addStretch(1);
     topBar->addWidget(refreshBtn);
     topBar->addWidget(settingsBtn);
-    topBar->addWidget(minBtn);
-    topBar->addWidget(closeBtn);
     hdrLayout->addLayout(topBar);
 
     // Master volume
@@ -591,6 +581,7 @@ QWidget* MainWindow::BuildMainPage() {
     });
     auto* restoreDefBtn = new QPushButton("Restore Previous");
     connect(restoreDefBtn, &QPushButton::clicked, this, [this]() {
+        keepDefChk_->setChecked(false);
         engine_->RestorePreviousDefaultSink();
         UpdateStatusChip();
     });
@@ -609,7 +600,7 @@ QWidget* MainWindow::BuildMainPage() {
 
     // Output devices header
     auto* devHdr = new QHBoxLayout();
-    auto* devTitle = new QLabel("OUTPUT DEVICES");
+    auto* devTitle = new QLabel("BLUETOOTH OUTPUTS");
     devTitle->setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 700;");
     devicesCountLbl_ = new QLabel("0 available");
     devicesCountLbl_->setStyleSheet("color: #a1a1aa; font-size: 11px;");
@@ -618,9 +609,15 @@ QWidget* MainWindow::BuildMainPage() {
     devHdr->addWidget(devicesCountLbl_);
     body->addLayout(devHdr);
 
+    emptyLbl_ = new QLabel("Connect Bluetooth headphones or speakers in system settings. They will appear here automatically.");
+    emptyLbl_->setWordWrap(true);
+    body->addWidget(emptyLbl_);
     devicesListLayout_ = new QVBoxLayout();
     devicesListLayout_->setSpacing(10);
     body->addLayout(devicesListLayout_);
+    auto* dashboard = new QPushButton("Open local dashboard");
+    connect(dashboard, &QPushButton::clicked, this, &MainWindow::OpenDashboard);
+    body->addWidget(dashboard, 0, Qt::AlignLeft);
 
     // Diagnostics card
     auto* diagCard = new QFrame();
@@ -731,7 +728,7 @@ QWidget* MainWindow::BuildSettingsPage() {
     auto* facts = new QLabel(
         "• Linux Virtual Sink uses native PulseAudio / PipeWire module-null-sink.\n"
         "• Closing the window keeps MultiAudio active in the tray.\n"
-        "• Bluetooth latency aligns faster wired speakers via Delay sliders.");
+        "• Add delay to the speaker that plays early.");
     facts->setWordWrap(true);
     facts->setStyleSheet("color: #a1a1aa; font-size: 12px;");
     body->addWidget(facts);
@@ -759,7 +756,7 @@ void MainWindow::UpdateStatusChip() {
         statusChipBtn_->setText("● Active");
         statusChipBtn_->setStyleSheet("color: #34d399; background: rgba(16,185,129,35); border: 1px solid #10b981; border-radius: 12px; padding: 3px 10px; font-size: 11px;");
     } else {
-        statusChipBtn_->setText("⚠ Virtual Sink Not Default");
+        statusChipBtn_->setText("⚠ Setup needed");
         statusChipBtn_->setStyleSheet("color: #fbbf24; background: rgba(245,158,11,35); border: 1px solid #f59e0b; border-radius: 12px; padding: 3px 10px; font-size: 11px;");
     }
 
@@ -777,9 +774,46 @@ void MainWindow::UpdateStatusChip() {
     overrideNoticeLbl_->setText(QString::fromStdString(notice));
 }
 
+void MainWindow::OpenDashboard() {
+    if (!mixer_) mixer_ = new MixerServer(this, [this](QJsonObject cmd) -> QJsonObject {
+        auto list = engine_->GetDevices();
+        if (!cmd.isEmpty()) {
+            if (!cmd["id"].isString()) return {};
+            auto id = cmd["id"].toString().toStdString();
+            if (!id.empty() && std::none_of(list.begin(), list.end(), [&](const auto& d) { return d.id == id; })) return {};
+            auto field = cmd["field"].toString();
+            auto value = cmd.value("value");
+            int n = value.toInt(-1);
+            if (field == "enabled" && value.isBool() && !id.empty()) engine_->SetDeviceEnabled(id, value.toBool());
+            else if (field == "muted" && value.isBool()) {
+                if (id.empty()) {
+                    if (value.toBool() != engine_->MasterMuted()) masterMuteBtn_->click();
+                } else engine_->SetDeviceMuted(id, value.toBool());
+            } else if (field == "volume" && n >= 0 && n <= 100) {
+                if (id.empty()) masterVolSlider_->setValue(n);
+                else engine_->SetDeviceVolume(id, n / 100.f);
+            } else if (field == "delay" && n >= 0 && n <= 500 && !id.empty()) engine_->SetDeviceDelay(id, n);
+            else return {};
+            list = engine_->GetDevices();
+        }
+        QJsonArray devices;
+        bool active = engine_->IsRoutingActive();
+        for (const auto& d : list) devices.append(QJsonObject{
+            {"id", QString::fromStdString(d.id)}, {"name", QString::fromStdString(d.name)},
+            {"volume", qRound(d.volume * 100)}, {"enabled", d.enabled}, {"muted", d.muted},
+            {"delay", d.delayMs}, {"detail", StreamingStateToString(d.state, active)}});
+        QJsonObject master{{"id", ""}, {"name", "Master volume"}, {"volume", qRound(engine_->MasterVolume() * 100)},
+                           {"muted", engine_->MasterMuted()}};
+        return {{"status", active ? "MultiCaster active" : "Open MultiAudio to finish audio setup."},
+                {"master", master}, {"devices", devices}};
+    });
+    if (!mixer_->openDashboard()) QMessageBox::warning(this, "MultiAudio", "Could not open the local dashboard.");
+}
+
 void MainWindow::RefreshDevicesUi() {
     UpdateStatusChip();
     auto list = engine_->GetDevices();
+    emptyLbl_->setVisible(list.empty());
     devicesCountLbl_->setText(QString("%1 available").arg(list.size()));
 
     QSet<QString> activeIds;
@@ -847,7 +881,7 @@ void MainWindow::RefreshDiagnosticsUi(const DiagnosticsSnapshot& snap) {
             .arg(d.underrunEvents)
             .arg(d.overflowEvents));
         lbl->setWordWrap(true);
-        lbl->setStyleSheet("color: #d4d4d8; font-size: 11px; background: #18181b; border: 1px solid #2e2e33; border-radius: 4px; padding: 6px;");
+        lbl->setStyleSheet("color: #d4d4d8; font-size: 11px; background: #101318; border: 1px solid #2e2e33; border-radius: 4px; padding: 6px;");
         diagListLayout_->addWidget(lbl);
     }
 }
@@ -883,6 +917,11 @@ void MainWindow::ExitCompletely() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!allowClose_ && !QSystemTrayIcon::isSystemTrayAvailable()) {
+        event->accept();
+        QApplication::quit();
+        return;
+    }
     if (!allowClose_) {
         event->ignore();
         hide();
@@ -896,7 +935,7 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
         if (pageStack_->currentIndex() == 1) {
             pageStack_->setCurrentIndex(0);
         } else {
-            hide();
+            if (QSystemTrayIcon::isSystemTrayAvailable()) hide(); else showMinimized();
         }
         return;
     }
@@ -951,9 +990,8 @@ void MainWindow::PositionNearTrayIfFirstShow() {
     QScreen* scr = QGuiApplication::primaryScreen();
     if (!scr) return;
     QRect avail = scr->availableGeometry();
-    adjustSize();
-    int w = std::max(width(), 430);
-    int h = std::clamp(height(), 480, 660);
+    int w = std::min(width(), avail.width() - 24);
+    int h = std::min(height(), avail.height() - 48);
     resize(w, h);
     move(avail.right() - w - 12, std::max(avail.top() + 12, avail.bottom() - h - 12));
 }

@@ -49,13 +49,12 @@ Name: "{autostartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameter
 
 [Registry]
 ; Configure startup entry if selected
-Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: startwithwindows
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: startwithwindows
 ; Ensure startup entry is cleaned up on uninstall even if configured via user settings
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; Flags: dontcreatekey uninsdeletevalue; ValueName: "{#MyAppName}"
-Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; Flags: dontcreatekey uninsdeletevalue; ValueName: "{#MyAppName}"
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; Flags: dontcreatekey deletevalue uninsdeletevalue; ValueName: "{#MyAppName}"
 
 [Run]
-Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#MyAppName}"" dir=in action=allow program=""{app}\{#MyAppExeName}"" profile=private enable=yes"; Flags: runhidden; StatusMsg: "Configuring Windows Firewall..."
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Check: not NeedRestart
 
 [UninstallRun]
@@ -71,19 +70,6 @@ var
   DriverCheckDone: Boolean;
   DriverMissing: Boolean;
   RestartNeededFlag: Boolean;
-
-// 1. In-place upgrade: detects and closes running MultiAudio process before copying files
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ResultCode: Integer;
-begin
-  Result := '';
-  // Close running MultiAudio process before file copying begins
-  Exec('taskkill.exe', '/im {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
-  Exec('taskkill.exe', '/f /im {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(300);
-end;
 
 // 2. Initialize custom driver installation page
 procedure InitializeWizard();
@@ -258,8 +244,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     // Terminate running process if any
-    Exec('taskkill.exe', '/f /im {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(500);
+
 
     // Run restore-default before executable files are deleted
     AppPath := ExpandConstant('{app}\{#MyAppExeName}');

@@ -5,6 +5,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MultiAudio.Tests" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="../../Dashboard/index.html" LogicalName="Mixer.html" />
     <PackageReference Include="NAudio" Version="2.2.1" />
   </ItemGroup>
 

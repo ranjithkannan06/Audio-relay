@@ -180,7 +180,7 @@ int main(int argc, char* argv[]) {
         });
     }
 
-    if (!startMinimized) {
+    if (!startMinimized || !QSystemTrayIcon::isSystemTrayAvailable()) {
         win.ShowAndFocus();
     }
 

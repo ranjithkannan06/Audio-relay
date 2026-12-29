@@ -17,7 +17,7 @@ echo "=== Running MultiAudio Linux Unit Tests ==="
 "$BUILD_DIR/multiaudio_linux_tests"
 
 echo ""
-echo "=== Packaging Standalone Linux Output ==="
+echo "=== Packaging Linux Output ==="
 cp "$BUILD_DIR/MultiAudio" "$DIST_DIR/MultiAudio"
 cp "$BUILD_DIR/multiaudio_linux_tests" "$DIST_DIR/multiaudio_linux_tests"
 cp "$SCRIPT_DIR/resources/multiaudio.svg" "$DIST_DIR/multiaudio.svg"

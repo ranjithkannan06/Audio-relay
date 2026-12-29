@@ -37,7 +37,6 @@ if (-not (Test-Path $ProjectFile)) {
 # 1. Publish MultiAudio.App as self-contained single-file win-x64 Release binary
 Write-Host "[1/4] Publishing MultiAudio.App (Release, win-x64, self-contained single-file)..." -ForegroundColor Cyan
 
-Stop-Process -Name "MultiAudio" -Force -ErrorAction SilentlyContinue
 
 if (-not (Test-Path $DistDir)) {
     New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
@@ -157,7 +156,6 @@ if (-not $isccPath) {
         exit 1
     }
 
-    Stop-Process -Name "MultiAudio-Setup" -Force -ErrorAction SilentlyContinue
     $TempSetupDir = Join-Path $OutputDir "_temp_setup"
     if (Test-Path $TempSetupDir) {
         Remove-Item -Recurse -Force $TempSetupDir -ErrorAction SilentlyContinue

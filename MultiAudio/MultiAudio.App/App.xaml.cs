@@ -12,6 +12,7 @@ public partial class App : WpfApplication
 {
     private IAudioEngine? _engine;
     private TrayService? _trayService;
+    internal Dashboard? Mixer { get; private set; }
     private static Mutex? _singleInstanceMutex;
     private static EventWaitHandle? _showEvent;
     private static Thread? _listenerThread;
@@ -120,6 +121,7 @@ public partial class App : WpfApplication
             var viewModel = new MainViewModel(_engine);
             var mainWindow = new MainWindow(viewModel);
             MainWindow = mainWindow;
+            Mixer = new Dashboard(viewModel, Dispatcher);
 
             _trayService = new TrayService(mainWindow, viewModel);
 
@@ -184,7 +186,7 @@ public partial class App : WpfApplication
         DeviceSettingsStorage.FlushImmediate();
         _showEvent?.Dispose();
         _singleInstanceMutex?.Dispose();
-        if (DefaultDeviceSwitcher.RestoreOnExit)
+        if (_engine?.IsCableInputDefault == true && DefaultDeviceSwitcher.RestoreOnExit)
         {
             try
             {
@@ -193,6 +195,7 @@ public partial class App : WpfApplication
             catch { }
         }
 
+        if (Mixer != null) _ = Mixer.Stop();
         _trayService?.Dispose();
         _engine?.Dispose();
         try

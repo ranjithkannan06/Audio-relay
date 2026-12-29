@@ -15,7 +15,7 @@ if command -v ldd >/dev/null 2>&1 && ldd "$SCRIPT_DIR/MultiAudio" | grep -q "not
     ldd "$SCRIPT_DIR/MultiAudio" | grep "not found"
     if command -v apt-get >/dev/null 2>&1; then
         echo "Installing runtime dependencies via apt..."
-        sudo apt-get update && sudo apt-get install -y libqt5widgets5 libpulse0
+        sudo apt-get update && sudo apt-get install -y libqt5widgets5 libqt5network5 libpulse0
     else
         echo "Please install Qt5 Widgets and libpulse runtime packages for your distro."
         exit 1

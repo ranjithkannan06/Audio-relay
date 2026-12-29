@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=MultiAudio
-GenericName=Multi-Device Audio Router
-Comment=Route system audio simultaneously to multiple speakers and headphones
+GenericName=Bluetooth Audio Router
+Comment=Route system audio simultaneously to multiple Bluetooth speakers and headphones
 Exec=/usr/local/bin/MultiAudio
 Icon=multiaudio
 Terminal=false

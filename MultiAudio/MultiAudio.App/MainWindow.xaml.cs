@@ -19,7 +19,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = _viewModel;
-        IsVisibleChanged += (_, _) => _viewModel?.SetWindowVisibility(IsVisible);
+        IsVisibleChanged += (_, _) => UpdateVisibility();
+        StateChanged += (_, _) => UpdateVisibility();
+        void UpdateVisibility() => _viewModel.SetWindowVisibility(IsVisible && WindowState != WindowState.Minimized);
         SizeChanged += (_, _) =>
         {
             if (IsVisible && WindowState == WindowState.Normal)
@@ -102,6 +104,8 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    private void OpenDashboard(object sender, RoutedEventArgs e) => ((App)App.Current).Mixer?.Open();
 
     private void OnMinimizeButtonClick(object sender, RoutedEventArgs e)
     {

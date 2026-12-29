@@ -6,6 +6,7 @@
 #include <QSystemTrayIcon>
 #include <memory>
 
+class MixerServer;
 class QCheckBox;
 class QCloseEvent;
 class QKeyEvent;
@@ -33,6 +34,7 @@ public:
     explicit MainWindow(std::shared_ptr<PulseAudioEngine> engine, QWidget* parent = nullptr);
     ~MainWindow() override;
 
+    void OpenDashboard();
     void ShowAndFocus();
     void OpenSettingsView();
     void ExitCompletely();
@@ -60,6 +62,7 @@ private:
 
     std::shared_ptr<PulseAudioEngine> engine_;
     QSystemTrayIcon* trayIcon_ = nullptr;
+    MixerServer* mixer_ = nullptr;
     QTimer* meterTimer_ = nullptr;
 
     bool allowClose_ = false;
@@ -87,6 +90,7 @@ private:
     QLabel* chkSignalLbl_ = nullptr;
 
     // Device cards
+    QLabel* emptyLbl_ = nullptr;
     QLabel* devicesCountLbl_ = nullptr;
     QVBoxLayout* devicesListLayout_ = nullptr;
     QMap<QString, DeviceCardWidget*> deviceCards_;

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MultiAudio · Bluetooth mixer</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#70e5c0;--line:#313842;--muted:#a3afbe}
+body{margin:0;background:#101318;color:#f3f6fa;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1040px,92%);margin:auto;padding-bottom:60px}
+header,.row,label,footer{display:flex;align-items:center;gap:14px}
+header,footer{justify-content:space-between;padding:22px 0;color:var(--muted);font-size:13px}
+header{border-bottom:1px solid var(--line)}
+strong{display:flex;align-items:center;gap:10px;font-size:19px;color:white}
+svg{width:29px;color:var(--accent)}
+h1{font-size:clamp(26px,5vw,40px);letter-spacing:-.045em;margin:36px 0 4px}
+h2{font-size:18px;letter-spacing:-.02em;margin:0;flex:1;overflow-wrap:anywhere}
+p{margin:0;color:var(--muted)}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px}
+article,#empty{background:#1a1f27;padding:clamp(16px,3vw,26px);border:1px solid var(--line);border-radius:18px;min-width:0}
+#master article{margin:26px 0 30px;background:linear-gradient(110deg,#1c3335,#192229);border-color:#314649}
+#heading{margin:0 0 14px}
+label{margin-top:20px;color:#c1cbd6;font-size:14px;gap:10px}
+label span{min-width:52px}
+input{flex:1;min-width:0;width:100%;height:28px;accent-color:var(--accent);cursor:pointer}
+output{min-width:60px;text-align:right;font-variant-numeric:tabular-nums;color:white}
+button{cursor:pointer;font:inherit;font-weight:600;font-size:13px;padding:10px 15px;background:#252d37;color:#dae2ed;border:1px solid #414b58;border-radius:10px}
+button:hover{border-color:var(--accent)}
+button[aria-pressed=true]{background:#65dcb5;color:#092a22;border-color:transparent}
+button.mute[aria-pressed=true]{background:#ffd095;color:#291908}
+small{display:block;color:var(--muted);margin-top:6px}
+#error{color:#ffc584;margin:10px 0}
+[hidden]{display:none}
+@media(max-width:480px){.row{gap:8px;flex-wrap:wrap}button{padding:10px}header{font-size:12px}h2{min-width:110px}}
+</style>
+<main>
+<header><strong><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M3 13v6m6-12v18M16 3v26m7-20v14m6-10v6"/></svg>MultiAudio</strong>Local dashboard</header>
+<h1>Bluetooth mixer</h1>
+<p id="status" role="status">Connecting to MultiAudio…</p>
+<p id="error" role="alert"></p>
+<div id="master"></div>
+<h2 id="heading">Connected devices</h2>
+<div id="empty" hidden>Connect Bluetooth headphones or speakers in your computer’s Bluetooth settings. They’ll appear here automatically.</div>
+<section id="cards"></section>
+<footer>Audio stays on this computer and its Bluetooth outputs.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const token=location.hash.slice(1)||sessionStorage.keyForMixer
+sessionStorage.keyForMixer=token
+history.replaceState(null,'',location.pathname)
+const views=new Map()
+let busy=false
+const pending=new Map()
+function make(tag,parent,text=''){
+  const el=document.createElement(tag)
+  el.textContent=text
+  parent.append(el)
+  return el
+}
+function card(d){
+  const box=make('article',d.id?$('cards'):$('master'))
+  const row=make('div',box)
+  row.className='row'
+  const name=make('h2',row)
+  const fields=[]
+  function change(field,value){
+    pending.set(JSON.stringify([d.id,field]),{id:d.id,field,value})
+    sync()
+  }
+  function toggle(field,on,off){
+    const b=make('button',row)
+    b.className=field
+    b.onclick=()=>change(field,b.getAttribute('aria-pressed')!=='true')
+    fields.push(v=>{
+      b.textContent=v[field]?on:off
+      b.setAttribute('aria-pressed',v[field])
+      b.setAttribute('aria-label',v.name+' '+field)
+    })
+  }
+  if(d.id)toggle('enabled','On','Off')
+  if('muted' in d)toggle('muted','Muted','Mute')
+  const info=make('small',box)
+  function slider(field,title,max,unit){
+    const label=make('label',box)
+    make('span',label,title)
+    const input=make('input',label)
+    input.type='range'
+    input.max=max
+    const out=make('output',label)
+    const update=()=>out.textContent=input.value+unit
+    input.oninput=()=>{update();change(field,Number(input.value))}
+    fields.push(v=>{
+      if(!input.matches(':active'))input.value=v[field]
+      input.setAttribute('aria-label',v.name+' '+title)
+      update()
+    })
+  }
+  if('volume' in d)slider('volume','Volume',100,'%')
+  if('delay' in d)slider('delay','Delay',500,' ms')
+  return {box,update(v){
+    name.textContent=v.name
+    info.textContent=v.detail||''
+    for(const f of fields)f(v)
+  }}
+}
+function render(s){
+  $('status').textContent=s.status
+  $('empty').hidden=s.devices.length>0
+  $('heading').textContent='Connected devices · '+s.devices.length
+  const visible=new Set()
+  for(const d of [s.master,...s.devices].filter(Boolean)){
+    visible.add(d.id)
+    if(!views.has(d.id))views.set(d.id,card(d))
+    views.get(d.id).update(d)
+  }
+  for(const [id,v] of views)if(!visible.has(id)){v.box.remove();views.delete(id)}
+}
+async function sync(){
+  if(busy)return
+  busy=true
+  try{
+    do{
+      const key=pending.keys().next().value
+      const cmd=pending.get(key)||{}
+      pending.delete(key)
+      const result=await fetch('/api',{method:'POST',headers:{'X-Mixer':token,'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(4000)})
+      if(!result.ok)throw Error()
+      const state=await result.json()
+      if(!pending.size)render(state)
+      $('error').textContent=''
+    }while(pending.size)
+  }catch{
+    pending.clear()
+    $('error').textContent='Couldn’t sync controls. Reopen the dashboard from MultiAudio if this continues.'
+    $('status').textContent='Connection interrupted'
+  }finally{busy=false}
+}
+sync()
+setInterval(()=>{if(!document.hidden)sync()},1500)
+document.onvisibilitychange=()=>{if(!document.hidden)sync()}
+</script>
+</html>

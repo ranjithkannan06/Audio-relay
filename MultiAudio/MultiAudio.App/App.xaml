@@ -6,12 +6,12 @@
     <Application.Resources>
         <!-- Modern Fonts and Colors -->
         <FontFamily x:Key="AppFont">Segoe UI Variable Text, Segoe UI, sans-serif</FontFamily>
-        <SolidColorBrush x:Key="BgDark" Color="#18181b" />
-        <SolidColorBrush x:Key="HeaderDark" Color="#1c1c20" />
-        <SolidColorBrush x:Key="CardDark" Color="#202024" />
+        <SolidColorBrush x:Key="BgDark" Color="#101318" />
+        <SolidColorBrush x:Key="HeaderDark" Color="#151b22" />
+        <SolidColorBrush x:Key="CardDark" Color="#1a1f27" />
         <SolidColorBrush x:Key="CardDarkHover" Color="#27272a" />
-        <SolidColorBrush x:Key="CardDarker" Color="#18181b" />
-        <SolidColorBrush x:Key="BorderDark" Color="#3f3f46" />
+        <SolidColorBrush x:Key="CardDarker" Color="#101318" />
+        <SolidColorBrush x:Key="BorderDark" Color="#313842" />
         <SolidColorBrush x:Key="BorderSubtle" Color="#2e2e33" />
         <SolidColorBrush x:Key="AccentBlue" Color="#3b82f6" />
         <SolidColorBrush x:Key="AccentLightBlue" Color="#60a5fa" />
@@ -29,7 +29,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <Grid Background="Transparent" Height="32" VerticalAlignment="Center">
-                            <Border x:Name="SwitchTrack" Width="40" Height="22" CornerRadius="11" Background="#3f3f46" BorderBrush="#52525b" BorderThickness="1">
+                            <Border x:Name="SwitchTrack" Width="40" Height="22" CornerRadius="11" Background="#313842" BorderBrush="#52525b" BorderThickness="1">
                                 <Canvas>
                                     <Ellipse x:Name="SwitchThumb" Width="16" Height="16" Canvas.Left="3" Canvas.Top="2" Fill="#ffffff">
                                         <Ellipse.Effect>
@@ -79,7 +79,7 @@
                                     <RepeatButton Command="{x:Static Slider.IncreaseLarge}">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="#3f3f46" Height="6" CornerRadius="3" Margin="-4,0,0,0"/>
+                                                <Border Background="#313842" Height="6" CornerRadius="3" Margin="-4,0,0,0"/>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -125,7 +125,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="#3f3f46"/>
+                                <Setter TargetName="Border" Property="Background" Value="#313842"/>
                                 <Setter Property="Foreground" Value="#ffffff"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
@@ -139,7 +139,7 @@
 
         <!-- Modern Step Button Style: Height >= 32px -->
         <Style x:Key="StepButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#3f3f46"/>
+            <Setter Property="Background" Value="#313842"/>
             <Setter Property="Foreground" Value="#f4f4f5"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="BorderBrush" Value="#52525b"/>
@@ -175,7 +175,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type Thumb}">
-                        <Border Background="#3f3f46" CornerRadius="3" Margin="2,0" />
+                        <Border Background="#313842" CornerRadius="3" Margin="2,0" />
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -188,7 +188,7 @@
 
         <Style TargetType="{x:Type ScrollBar}">
             <Setter Property="Stylus.IsFlicksEnabled" Value="false" />
-            <Setter Property="Foreground" Value="#3f3f46" />
+            <Setter Property="Foreground" Value="#313842" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Width" Value="8" />
             <Setter Property="Template">

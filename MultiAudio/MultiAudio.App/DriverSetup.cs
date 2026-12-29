@@ -58,17 +58,13 @@ public static class DriverSetup
     /// </summary>
     public static DriverInstallResult InstallDriver()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "MultiAudioDriverSetup");
+        string tempDir = Path.Combine(Path.GetTempPath(), "MultiAudio-" + Guid.NewGuid().ToString("N"));
         string zipPath = Path.Combine(tempDir, "VBCABLE_Driver_Pack.zip");
         string setupExeName = Environment.Is64BitOperatingSystem ? "VBCABLE_Setup_x64.exe" : "VBCABLE_Setup.exe";
         string setupExePath = Path.Combine(tempDir, setupExeName);
 
         try
         {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, recursive: true); } catch { }
-            }
             Directory.CreateDirectory(tempDir);
 
             // 0. Extract embedded offline driver pack from assembly resources
@@ -196,17 +192,16 @@ public static class DriverSetup
             try
             {
 #pragma warning disable SYSLIB0057
+                if (!DriverTrust.Verify(setupExePath)) return DriverInstallResult.Failed;
                 using var baseCert = X509Certificate.CreateFromSignedFile(setupExePath);
                 using var cert = new X509Certificate2(baseCert);
 #pragma warning restore SYSLIB0057
                 string subject = cert.Subject ?? string.Empty;
                 string issuer = cert.Issuer ?? string.Empty;
 
-                bool isVbAudio = subject.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase) ||
-                                 subject.Contains("Vincent Burel", StringComparison.OrdinalIgnoreCase) ||
-                                 subject.Contains("BUREL VINCENT", StringComparison.OrdinalIgnoreCase) ||
-                                 issuer.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase) ||
-                                 issuer.Contains("Vincent Burel", StringComparison.OrdinalIgnoreCase);
+                string publisher = cert.GetNameInfo(X509NameType.SimpleName, false);
+                bool isVbAudio = new[] { "Vincent Burel", "BUREL VINCENT", "BUREL VINCENT Entrepreneur individuel", "VB-Audio", "VB-Audio Software" }
+                    .Contains(publisher, StringComparer.OrdinalIgnoreCase);
 
                 if (!isVbAudio || string.IsNullOrWhiteSpace(issuer))
                 {
@@ -282,6 +277,10 @@ public static class DriverSetup
         {
             Debug.WriteLine($"[DriverSetup] InstallDriver general exception: {ex.Message}");
             return DriverInstallResult.Failed; // Exit code 2
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 

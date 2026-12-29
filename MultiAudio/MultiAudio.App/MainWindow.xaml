@@ -6,11 +6,10 @@
         xmlns:local="clr-namespace:MultiAudio.App"
         mc:Ignorable="d"
         Title="MultiAudio" 
-        Width="420"
-        MaxHeight="640"
-        SizeToContent="Height"
+        Width="590" Height="710"
+        MinWidth="440" MinHeight="320"
         WindowStyle="None" 
-        ResizeMode="CanMinimize" 
+        ResizeMode="CanResize" 
         ShowInTaskbar="True" 
         Topmost="False"
         Background="{StaticResource BgDark}"
@@ -21,7 +20,7 @@
         TextOptions.TextRenderingMode="ClearType">
 
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="0" ResizeBorderThickness="0" CornerRadius="8" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="8" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
@@ -107,7 +106,7 @@
 
                             <!-- Title & Status Chip -->
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="MultiAudio" 
+                                <TextBlock TextWrapping="Wrap" Text="MultiAudio" 
                                            FontWeight="SemiBold" 
                                            FontSize="17" 
                                            Foreground="#f4f4f5" 
@@ -124,7 +123,7 @@
                                         Cursor="Hand"
                                         ToolTip="Click to toggle setup checks"
                                         MouseLeftButtonDown="OnStatusChipClick">
-                                    <TextBlock Text="{Binding StatusChipText}" 
+                                    <TextBlock TextWrapping="Wrap" Text="{Binding StatusChipText}" 
                                                Foreground="{Binding StatusChipForeground}" 
                                                FontSize="11" 
                                                FontWeight="SemiBold"/>
@@ -209,16 +208,29 @@
 
                         <!-- OUTPUT DEVICE LIST HEADER -->
                         <Grid Margin="0,0,0,8">
-                            <TextBlock Text="OUTPUT DEVICES" 
+                            <TextBlock TextWrapping="Wrap" Text="BLUETOOTH OUTPUTS" 
                                        FontSize="12" 
                                        FontWeight="SemiBold" 
                                        Foreground="#a1a1aa"/>
-                            <TextBlock Text="{Binding Devices.Count, StringFormat='{}{0} available'}" 
+                            <TextBlock TextWrapping="Wrap" Text="{Binding Devices.Count, StringFormat='{}{0} available'}" 
                                        HorizontalAlignment="Right" 
                                        FontSize="12" 
                                        Foreground="#a1a1aa"/>
                         </Grid>
 
+                        <TextBlock Text="Connect Bluetooth headphones or speakers in Windows Settings. They will appear here automatically."
+                                   Foreground="#b9c7d6" TextWrapping="Wrap" Margin="0,10,0,20">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Devices.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <!-- PER-DEVICE CARDS -->
                         <ItemsControl ItemsSource="{Binding Devices}">
                             <ItemsControl.ItemTemplate>
@@ -264,7 +276,7 @@
                                                         Padding="8,3" 
                                                         VerticalAlignment="Center"
                                                         ToolTip="{Binding LastError}">
-                                                    <TextBlock Text="{Binding StateText}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding StateText}" 
                                                                Foreground="{Binding StateBrush}" 
                                                                FontSize="11" 
                                                                FontWeight="SemiBold"/>
@@ -295,12 +307,12 @@
                                                         VerticalAlignment="Center"/>
 
                                                 <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding VolumePercentText}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding VolumePercentText}" 
                                                                Foreground="#f4f4f5" 
                                                                FontSize="13" 
                                                                FontWeight="Medium" 
                                                                HorizontalAlignment="Right"/>
-                                                    <TextBlock Text="{Binding EffectiveLevelText}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding EffectiveLevelText}" 
                                                                Foreground="#a1a1aa" 
                                                                FontSize="10" 
                                                                HorizontalAlignment="Right"
@@ -326,7 +338,7 @@
 
                                                 <!-- Delay Box -->
                                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="Delay:" 
+                                                    <TextBlock TextWrapping="Wrap" Text="Delay:" 
                                                                Foreground="#a1a1aa" 
                                                                FontSize="12" 
                                                                FontWeight="Medium"
@@ -352,7 +364,7 @@
                                                              FontSize="13"
                                                              FontWeight="Medium"/>
 
-                                                    <TextBlock Text="ms" 
+                                                    <TextBlock TextWrapping="Wrap" Text="ms" 
                                                                Foreground="#a1a1aa" 
                                                                FontSize="12" 
                                                                VerticalAlignment="Center" 
@@ -375,7 +387,7 @@
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                         <Path Data="M12,5V1L7,6l5,5V7c3.31,0,6,2.69,6,6c0,1.01,-0.25,1.97,-0.7,2.8l1.46,1.46C19.54,16.03,20,14.57,20,13c0,-4.42,-3.58,-8,-8,-8z" 
                                                               Fill="#d4d4d8" Width="12" Height="12" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                                        <TextBlock Text="Reset" FontSize="12" VerticalAlignment="Center"/>
+                                                        <TextBlock TextWrapping="Wrap" Text="Reset" FontSize="12" VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                 </Button>
                                             </Grid>
@@ -383,14 +395,14 @@
                                             <!-- Row 4: Latency labels and buffer target bottom row -->
                                             <WrapPanel VerticalAlignment="Center">
                                                 <!-- Format label -->
-                                                <TextBlock Text="{Binding FormatLabel}" 
+                                                <TextBlock TextWrapping="Wrap" Text="{Binding FormatLabel}" 
                                                            Foreground="#a1a1aa" 
                                                            FontSize="11" 
                                                            VerticalAlignment="Center" 
                                                            Margin="0,0,10,0"/>
 
                                                 <!-- Buffer target auto label -->
-                                                <TextBlock Text="{Binding BufferTargetText}" 
+                                                <TextBlock TextWrapping="Wrap" Text="{Binding BufferTargetText}" 
                                                            Foreground="#38bdf8" 
                                                            FontSize="11" 
                                                            FontWeight="Medium"
@@ -404,22 +416,11 @@
                                                         CornerRadius="4" 
                                                         Padding="6,2" 
                                                         Margin="0,0,8,0">
-                                                    <TextBlock Text="{Binding DriverLatencyBadge}" 
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding DriverLatencyBadge}" 
                                                                Foreground="#a1a1aa" 
                                                                FontSize="11"/>
                                                 </Border>
 
-                                                <!-- Measured Latency Badge -->
-                                                <Border Background="#18181b" 
-                                                        BorderBrush="#3f3f46" 
-                                                        BorderThickness="1" 
-                                                        CornerRadius="4" 
-                                                        Padding="6,2" 
-                                                        ToolTip="{Binding MeasuredTooltip}">
-                                                    <TextBlock Text="{Binding MeasuredLatencyBadge}" 
-                                                               Foreground="#a1a1aa" 
-                                                               FontSize="11"/>
-                                                </Border>
                                             </WrapPanel>
                                         </StackPanel>
                                     </Border>
@@ -427,6 +428,9 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <Button Content="Open local dashboard" Click="OpenDashboard" Padding="14,9"
+                                HorizontalAlignment="Left" Margin="0,4,0,16" Foreground="#70e5c0"
+                                Background="#203532" BorderBrush="#31524b"/>
                         <!-- DIAGNOSTICS SECTION (EXPANDABLE AT BOTTOM) -->
                         <Border Background="{StaticResource CardDark}" 
                                 BorderBrush="{StaticResource BorderDark}" 
@@ -444,7 +448,7 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Path Data="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z" 
                                               Fill="#38bdf8" Width="14" Height="14" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Diagnostics &amp; Buffer Health (~1 Hz)" 
+                                        <TextBlock TextWrapping="Wrap" Text="Diagnostics &amp; Buffer Health (~1 Hz)" 
                                                    FontWeight="SemiBold" 
                                                    FontSize="12" 
                                                    Foreground="#f4f4f5" 
@@ -478,12 +482,12 @@
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
-                                                <TextBlock Text="Capture RMS:" FontSize="11" Foreground="#a1a1aa"/>
-                                                <TextBlock Text="{Binding Diagnostics.CaptureDbText}" FontSize="13" FontWeight="SemiBold" Foreground="#38bdf8" Margin="0,2,0,0"/>
+                                                <TextBlock TextWrapping="Wrap" Text="Capture RMS:" FontSize="11" Foreground="#a1a1aa"/>
+                                                <TextBlock TextWrapping="Wrap" Text="{Binding Diagnostics.CaptureDbText}" FontSize="13" FontWeight="SemiBold" Foreground="#38bdf8" Margin="0,2,0,0"/>
                                             </StackPanel>
                                             <StackPanel Grid.Column="1">
-                                                <TextBlock Text="Capture Chunks/sec:" FontSize="11" Foreground="#a1a1aa"/>
-                                                <TextBlock Text="{Binding Diagnostics.ChunksPerSecondText}" FontSize="13" FontWeight="SemiBold" Foreground="#38bdf8" Margin="0,2,0,0"/>
+                                                <TextBlock TextWrapping="Wrap" Text="Capture Chunks/sec:" FontSize="11" Foreground="#a1a1aa"/>
+                                                <TextBlock TextWrapping="Wrap" Text="{Binding Diagnostics.ChunksPerSecondText}" FontSize="13" FontWeight="SemiBold" Foreground="#38bdf8" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </Grid>
                                     </Border>
@@ -500,12 +504,12 @@
                                                         </Grid.RowDefinitions>
 
                                                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                                                            <TextBlock Text="{Binding DeviceName}" FontSize="12" FontWeight="SemiBold" Foreground="#f4f4f5"/>
+                                                            <TextBlock TextWrapping="Wrap" Text="{Binding DeviceName}" FontSize="12" FontWeight="SemiBold" Foreground="#f4f4f5"/>
                                                             <Border Background="#ef4444" CornerRadius="3" Padding="4,1" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsStandingQueue, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="Standing queue" FontSize="9" FontWeight="Bold" Foreground="#ffffff"/>
+                                                                <TextBlock TextWrapping="Wrap" Text="Standing queue" FontSize="9" FontWeight="Bold" Foreground="#ffffff"/>
                                                             </Border>
                                                             <Border Background="#f59e0b" CornerRadius="3" Padding="4,1" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsStarved, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="Starved" FontSize="9" FontWeight="Bold" Foreground="#ffffff"/>
+                                                                <TextBlock TextWrapping="Wrap" Text="Starved" FontSize="9" FontWeight="Bold" Foreground="#ffffff"/>
                                                             </Border>
                                                         </StackPanel>
 
@@ -526,20 +530,20 @@
                                                                 </Grid.ColumnDefinitions>
 
                                                                 <StackPanel Grid.Column="0">
-                                                                    <TextBlock Text="Queue" FontSize="11" Foreground="#a1a1aa"/>
-                                                                    <TextBlock Text="{Binding QueueText}" FontSize="11" FontWeight="SemiBold" Foreground="#f4f4f5" Margin="0,2,0,0"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="Queue" FontSize="11" Foreground="#a1a1aa"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="{Binding QueueText}" FontSize="11" FontWeight="SemiBold" Foreground="#f4f4f5" Margin="0,2,0,0"/>
                                                                 </StackPanel>
                                                                 <StackPanel Grid.Column="1">
-                                                                    <TextBlock Text="Skips" FontSize="11" Foreground="#a1a1aa"/>
-                                                                    <TextBlock Text="{Binding SkipEventsText}" FontSize="11" Foreground="#f4f4f5" Margin="0,2,0,0"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="Skips" FontSize="11" Foreground="#a1a1aa"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="{Binding SkipEventsText}" FontSize="11" Foreground="#f4f4f5" Margin="0,2,0,0"/>
                                                                 </StackPanel>
                                                                 <StackPanel Grid.Column="2">
-                                                                    <TextBlock Text="Drift / Slew" FontSize="11" Foreground="#a1a1aa"/>
-                                                                    <TextBlock Text="{Binding DriftPpmText}" FontSize="11" Foreground="#f4f4f5" Margin="0,2,0,0"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="Drift / Slew" FontSize="11" Foreground="#a1a1aa"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="{Binding DriftPpmText}" FontSize="11" Foreground="#f4f4f5" Margin="0,2,0,0"/>
                                                                 </StackPanel>
                                                                 <StackPanel Grid.Column="3">
-                                                                    <TextBlock Text="Resample" FontSize="11" Foreground="#a1a1aa"/>
-                                                                    <TextBlock Text="{Binding ResampleRatioText}" FontSize="11" Foreground="#f4f4f5" Margin="0,2,0,0"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="Resample" FontSize="11" Foreground="#a1a1aa"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="{Binding ResampleRatioText}" FontSize="11" Foreground="#f4f4f5" Margin="0,2,0,0"/>
                                                                 </StackPanel>
                                                             </Grid>
 
@@ -549,7 +553,7 @@
                                                             <!-- Row C: Latency Budget Row -->
                                                             <Border Grid.Row="2" Background="#18181b" BorderBrush="#2e2e33" BorderThickness="1" CornerRadius="4" Padding="8,6">
                                                                 <StackPanel>
-                                                                    <TextBlock Text="Latency Budget:" FontSize="10" FontWeight="SemiBold" Foreground="#38bdf8" Margin="0,0,0,4"/>
+                                                                    <TextBlock TextWrapping="Wrap" Text="Latency Budget:" FontSize="10" FontWeight="SemiBold" Foreground="#38bdf8" Margin="0,0,0,4"/>
                                                                     <Grid>
                                                                         <Grid.ColumnDefinitions>
                                                                             <ColumnDefinition Width="*"/>
@@ -558,20 +562,20 @@
                                                                             <ColumnDefinition Width="*"/>
                                                                         </Grid.ColumnDefinitions>
                                                                         <StackPanel Grid.Column="0">
-                                                                            <TextBlock Text="Capture" FontSize="9" Foreground="#71717a"/>
-                                                                            <TextBlock Text="{Binding LatencyBudgetCaptureText}" FontSize="10" Foreground="#d4d4d8"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="Capture" FontSize="9" Foreground="#71717a"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="{Binding LatencyBudgetCaptureText}" FontSize="10" Foreground="#d4d4d8"/>
                                                                         </StackPanel>
                                                                         <StackPanel Grid.Column="1">
-                                                                            <TextBlock Text="Queue" FontSize="9" Foreground="#71717a"/>
-                                                                            <TextBlock Text="{Binding LatencyBudgetRingText}" FontSize="10" Foreground="#d4d4d8"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="Queue" FontSize="9" Foreground="#71717a"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="{Binding LatencyBudgetRingText}" FontSize="10" Foreground="#d4d4d8"/>
                                                                         </StackPanel>
                                                                         <StackPanel Grid.Column="2">
-                                                                            <TextBlock Text="Render" FontSize="9" Foreground="#71717a"/>
-                                                                            <TextBlock Text="{Binding LatencyBudgetRenderText}" FontSize="10" Foreground="#d4d4d8"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="Render" FontSize="9" Foreground="#71717a"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="{Binding LatencyBudgetRenderText}" FontSize="10" Foreground="#d4d4d8"/>
                                                                         </StackPanel>
                                                                         <StackPanel Grid.Column="3">
-                                                                            <TextBlock Text="Total" FontSize="9" Foreground="#71717a"/>
-                                                                            <TextBlock Text="{Binding LatencyBudgetTotalText}" FontSize="10" FontWeight="SemiBold" Foreground="#34d399"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="Total" FontSize="9" Foreground="#71717a"/>
+                                                                            <TextBlock TextWrapping="Wrap" Text="{Binding LatencyBudgetTotalText}" FontSize="10" FontWeight="SemiBold" Foreground="#34d399"/>
                                                                         </StackPanel>
                                                                     </Grid>
                                                                 </StackPanel>
@@ -609,7 +613,7 @@
                                 <Path Data="M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z" 
                                       Fill="#f4f4f5" Width="14" Height="14" Stretch="Uniform"/>
                             </Button>
-                            <TextBlock Text="Settings" 
+                            <TextBlock TextWrapping="Wrap" Text="Settings" 
                                        FontSize="16" 
                                        FontWeight="SemiBold" 
                                        Foreground="#f4f4f5" 
@@ -628,34 +632,34 @@
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <!-- Buffer Profile Section -->
-                            <TextBlock Text="BUFFER PROFILE" FontSize="12" FontWeight="SemiBold" Foreground="#a1a1aa" Margin="0,0,0,8"/>
+                            <TextBlock TextWrapping="Wrap" Text="BUFFER PROFILE" FontSize="12" FontWeight="SemiBold" Foreground="#a1a1aa" Margin="0,0,0,8"/>
                             <Border Background="{StaticResource CardDark}" BorderBrush="{StaticResource BorderDark}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,16">
                                 <StackPanel>
                                     <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileLow}" Margin="0,0,0,12" Foreground="#f4f4f5">
                                         <StackPanel Margin="8,0,0,0">
-                                            <TextBlock Text="Low (~10 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
-                                            <TextBlock Text="Ultra-low latency. Requires high-performance CPU." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Low (~10 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Ultra-low latency. Requires high-performance CPU." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </RadioButton>
 
                                     <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileBalanced}" Margin="0,0,0,12" Foreground="#f4f4f5">
                                         <StackPanel Margin="8,0,0,0">
-                                            <TextBlock Text="Balanced (~25 ms) [Recommended]" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
-                                            <TextBlock Text="Optimal balance of low latency and glitch-free audio." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Balanced (~25 ms) [Recommended]" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Optimal balance of low latency and glitch-free audio." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </RadioButton>
 
                                     <RadioButton GroupName="BufProf" IsChecked="{Binding IsBufferProfileSafe}" Foreground="#f4f4f5">
                                         <StackPanel Margin="8,0,0,0">
-                                            <TextBlock Text="Safe (~50 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
-                                            <TextBlock Text="Maximum stability. Best for heavy system loads." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Safe (~50 ms)" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Maximum stability. Best for heavy system loads." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </RadioButton>
                                 </StackPanel>
                             </Border>
 
                             <!-- General Options -->
-                            <TextBlock Text="GENERAL" FontSize="12" FontWeight="SemiBold" Foreground="#a1a1aa" Margin="0,0,0,8"/>
+                            <TextBlock TextWrapping="Wrap" Text="GENERAL" FontSize="12" FontWeight="SemiBold" Foreground="#a1a1aa" Margin="0,0,0,8"/>
                             <Border Background="{StaticResource CardDark}" BorderBrush="{StaticResource BorderDark}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,16">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,12">
@@ -664,8 +668,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Start MultiAudio with Windows" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
-                                            <TextBlock Text="Automatically launch in tray when you log in." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Start MultiAudio with Windows" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Automatically launch in tray when you log in." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
                                         </StackPanel>
                                         <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding StartWithWindows}" VerticalAlignment="Center"/>
                                     </Grid>
@@ -678,8 +682,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Restore previous output on exit" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
-                                            <TextBlock Text="Restore your previous default audio device when MultiAudio is closed." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Restore previous output on exit" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Restore your previous default audio device when MultiAudio is closed." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
                                         </StackPanel>
                                         <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding RestorePreviousOutputOnExit}" VerticalAlignment="Center"/>
                                     </Grid>
@@ -692,8 +696,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Auto-add new devices" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
-                                            <TextBlock Text="Automatically enable and route audio to newly connected devices." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Auto-add new devices" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Enable new Bluetooth outputs when connected." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
                                         </StackPanel>
                                         <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding AutoAddNewDevices}" VerticalAlignment="Center"/>
                                     </Grid>
@@ -706,8 +710,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Keep MultiCaster as default" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
-                                            <TextBlock Text="Re-assert MultiCaster as default Windows output if moved away." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Keep MultiCaster as default" FontWeight="SemiBold" FontSize="13" Foreground="#f4f4f5"/>
+                                            <TextBlock TextWrapping="Wrap" Text="Re-assert MultiCaster as default Windows output if moved away." FontSize="12" Foreground="#a1a1aa" Margin="0,2,0,0"/>
                                         </StackPanel>
                                         <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding KeepMultiCasterAsDefault}" VerticalAlignment="Center"/>
                                     </Grid>
@@ -721,30 +725,30 @@
                             </Border>
 
                             <!-- Honest About Audio Latency -->
-                            <TextBlock Text="HONEST AUDIO FACTS" FontSize="12" FontWeight="SemiBold" Foreground="#a1a1aa" Margin="0,0,0,8"/>
+                            <TextBlock TextWrapping="Wrap" Text="PLAYBACK TIPS" FontSize="12" FontWeight="SemiBold" Foreground="#a1a1aa" Margin="0,0,0,8"/>
                             <Border Background="{StaticResource CardDark}" BorderBrush="{StaticResource BorderDark}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,16">
                                 <StackPanel>
                                     <StackPanel Margin="0,0,0,12">
-                                        <TextBlock Text="1. Bluetooth latency cannot be zero" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
+                                        <TextBlock TextWrapping="Wrap" Text="1. Bluetooth latency cannot be zero" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
                                         <TextBlock Text="Bluetooth hardware codecs (SBC, AAC, LDAC) inherently require 40ms to 200ms of buffer delay. Software cannot eliminate this physical transmission time." 
                                                    FontSize="12" Foreground="#d4d4d8" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="16"/>
                                     </StackPanel>
 
                                     <StackPanel Margin="0,0,0,12">
-                                        <TextBlock Text="2. All outputs align to the slowest device" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
-                                        <TextBlock Text="To keep multiple speakers perfectly in sync, MultiAudio delays faster speakers (e.g. wired or USB) to match the slowest Bluetooth or wireless device." 
+                                        <TextBlock TextWrapping="Wrap" Text="2. Align speakers with delay" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
+                                        <TextBlock Text="If one speaker plays early, increase its delay in small steps until the speakers sound aligned." 
                                                    FontSize="12" Foreground="#d4d4d8" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="16"/>
                                     </StackPanel>
 
                                     <StackPanel>
-                                        <TextBlock Text="3. Video lip-sync requires player delay offset" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
+                                        <TextBlock TextWrapping="Wrap" Text="3. Video lip-sync requires player delay offset" FontWeight="SemiBold" FontSize="12" Foreground="#38bdf8"/>
                                         <TextBlock Text="When watching videos with aligned audio, picture will lead the sound. In players like VLC or MPC-HC, set an audio delay offset (e.g. -150 ms) so the picture waits for the audio." 
                                                    FontSize="12" Foreground="#d4d4d8" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="16"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="MultiAudio v1.0 • Low Latency Virtual Audio Relay" FontSize="11" Foreground="#a1a1aa" HorizontalAlignment="Center" Margin="0,4,0,12"/>
+                            <TextBlock TextWrapping="Wrap" Text="MultiAudio v1.0 • Low Latency Virtual Audio Relay" FontSize="11" Foreground="#a1a1aa" HorizontalAlignment="Center" Margin="0,4,0,12"/>
 
                             <Button Style="{StaticResource StepButtonStyle}"
                                     Command="{Binding QuitApplicationCommand}"

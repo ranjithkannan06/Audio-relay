@@ -28,7 +28,7 @@ public static class AutoStartHelper
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKey, true);
+            using var key = Registry.CurrentUser.CreateSubKey(RunRegistryKey);
             if (key == null) return false;
 
             if (enable)
@@ -36,7 +36,7 @@ public static class AutoStartHelper
                 var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
                 if (!string.IsNullOrEmpty(exePath))
                 {
-                    key.SetValue(AppName, $"\"{exePath}\"");
+                    key.SetValue(AppName, $"\"{exePath}\" --minimized");
                     return true;
                 }
                 return false;

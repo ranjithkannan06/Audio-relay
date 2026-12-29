@@ -393,9 +393,6 @@ public class MainViewModel : ViewModelBase
         if (_isWindowVisible) _uiThrottleTimer.Start();
     }
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool SetProcessWorkingSetSize(IntPtr proc, int min, int max);
-
     public void SetWindowVisibility(bool isVisible)
     {
         _isWindowVisible = isVisible;
@@ -407,12 +404,6 @@ public class MainViewModel : ViewModelBase
         else
         {
             _uiThrottleTimer.Stop();
-            try
-            {
-                GC.Collect(1, GCCollectionMode.Optimized);
-                SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, -1, -1);
-            }
-            catch { }
         }
     }
 
@@ -567,7 +558,10 @@ public class MainViewModel : ViewModelBase
     {
         try
         {
+            bool wasKeepingDefault = KeepMultiCasterAsDefault;
+            KeepMultiCasterAsDefault = false;
             bool success = await Task.Run(() => DefaultDeviceSwitcher.RestorePreviousDefault());
+            if (!success) KeepMultiCasterAsDefault = wasKeepingDefault;
             await RunSetupChecksAsync();
             if (!success)
             {

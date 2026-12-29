@@ -4,8 +4,9 @@ project(MultiAudioLinux VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
-find_package(Qt5 COMPONENTS Widgets REQUIRED)
+find_package(Qt5 COMPONENTS Widgets Network REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PULSE REQUIRED libpulse)
 
@@ -30,6 +31,7 @@ target_compile_options(multiaudio_linux_core PRIVATE
 )
 
 add_executable(MultiAudio
+    ../Dashboard/mixer.qrc
     src/main.cpp
     src/ui/MainWindow.cpp
     include/ui/MainWindow.hpp
@@ -37,7 +39,7 @@ add_executable(MultiAudio
 
 target_link_libraries(MultiAudio PRIVATE
     multiaudio_linux_core
-    Qt5::Widgets
+    Qt5::Widgets Qt5::Network
 )
 
 target_compile_options(MultiAudio PRIVATE
