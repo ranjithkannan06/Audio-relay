@@ -52,6 +52,10 @@ input::-webkit-slider-thumb{appearance:none;background:#efffff;box-shadow:0 0 0 
 input::-moz-range-track{height:6px;border-radius:9px;background:#d1e5ff26}
 input::-moz-range-progress{height:6px;border-radius:9px;background:var(--accent)}
 input:disabled,button:disabled{opacity:.55}
+details{margin-top:20px;border:1px solid var(--line);border-radius:15px;background:#ffffff08;padding:16px 20px}
+summary{font-weight:600;cursor:pointer}
+details p,details .row{margin:12px 0;max-width:78ch;flex-wrap:wrap}
+#results{overflow-wrap:anywhere;color:var(--accent)}
 </style>
 <main>
 <header><strong><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M3 13v6m6-12v18M16 3v26m7-20v14m6-10v6"/></svg>MultiAudio</strong><span>Local dashboard</span></header>
@@ -62,6 +66,14 @@ input:disabled,button:disabled{opacity:.55}
 <h2 id="heading">Connected devices</h2>
 <div id="empty" hidden>Connect Bluetooth headphones or speakers in your computer’s Bluetooth settings. They’ll appear here automatically.</div>
 <section id="cards"></section>
+<details id="calibration">
+<summary>Speaker alignment</summary>
+<p>Pause other audio. Use the same computer microphone at your listening position for every reading. Leave just one speaker enabled and unmuted at a low volume. Repeat for each speaker.</p>
+<p>Measure plays two short tones and requests microphone access. Analysis happens locally. No recording is saved or sent.</p>
+<div class="row"><button id="measure">Measure delay</button><button id="align" hidden>Apply suggested delays</button><button id="clear">Clear</button></div>
+<p role="status" id="message"></p>
+<div id="results"></div>
+</details>
 <footer>Audio stays on this computer and its Bluetooth outputs.</footer>
 </main>
 <script>
@@ -113,7 +125,8 @@ function card(d){
       input.setAttribute('aria-valuetext',out.textContent)
       input.style.setProperty('--fill',100*input.value/max+'%')
     }
-    input.oninput=()=>{update();change(field,Number(input.value))}
+    input.oninput=update
+    input.addEventListener(field==='delay'?'change':'input',()=>change(field,Number(input.value)))
     fields.push(v=>{
       if(!input.matches(':active'))input.value=v[field]
       input.setAttribute('aria-label',v.name+' '+title)
@@ -128,9 +141,15 @@ function card(d){
     for(const f of fields)f(v)
   }}
 }
+let latest,measuring=false
+const readings=new Map()
 function render(s){
+  latest=s
+  $('calibration').hidden=!s.devices.length
+  for(const id of readings.keys())if(!s.devices.some(d=>d.id===id))readings.delete(id)
+  showReadings()
   document.body.classList.add('connected')
-  for(const b of document.querySelectorAll('input,button'))b.disabled=false
+  for(const b of document.querySelectorAll('input,button'))b.disabled=measuring
   $('status').textContent=s.status
   $('empty').hidden=s.devices.length>0
   $('heading').textContent='Connected devices · '+s.devices.length
@@ -163,6 +182,100 @@ async function sync(){
     $('error').textContent='Couldn’t sync controls. Reopen the dashboard from MultiAudio if this continues.'
     $('status').textContent='Connection interrupted'
   }finally{busy=false}
+}
+// Compare an acoustic sweep with the most recent microphone samples.
+function sweep(rate){
+  const wave=new Float32Array(Math.round(rate*.035))
+  for(let i=0;i<wave.length;i++){
+    const t=i/rate
+    wave[i]=.08*Math.sin(Math.PI*i/wave.length)**2*Math.sin(2*Math.PI*(570*t+28000*t*t))
+  }
+  return wave
+}
+function arrival(samples,wave,rate){
+  let best=0,index=-1
+  for(let i=0;i<=samples.length-wave.length;i+=2){
+    let dot=0,power=0,reference=0
+    for(let j=0;j<wave.length;j+=4){
+      const x=samples[i+j],y=wave[j]
+      dot+=x*y;power+=x*x;reference+=y*y
+    }
+    const score=dot*dot/(power*reference+1e-15)
+    if(power>1e-7&&score>best){best=score;index=i}
+  }
+  return best>.12?index/rate:null
+}
+function targets(values){
+  const max=Math.max(...values)
+  return values.map(ms=>Math.round(max-ms))
+}
+function showReadings(){
+  const list=latest.devices.filter(d=>readings.has(d.id))
+  const offsets=targets(list.map(d=>readings.get(d.id)))
+  $('align').hidden=list.length<2||offsets.some(n=>n>500)
+  $('results').replaceChildren()
+  list.forEach((d,i)=>make('div',$('results'),d.name+' / suggested delay '+offsets[i]+' ms'))
+  if(offsets.some(n=>n>500))make('div',$('results'),'Difference exceeds 500 ms. Check the setup and measure again.')
+}
+$('clear').onclick=()=>{readings.clear();showReadings();$('message').textContent=''}
+$('align').onclick=()=>{
+  const ids=Array.from(readings.keys())
+  targets(Array.from(readings.values())).forEach((value,i)=>{
+    pending.set(JSON.stringify([ids[i],'delay']),{id:ids[i],field:'delay',value})
+  })
+  sync()
+}
+$('measure').onclick=async()=>{
+  const active=()=>latest.devices.filter(d=>d.enabled&&!d.muted)
+  const [d]=active()
+  const message=$('message')
+  if(!d||active().length!==1||latest.master?.muted||!document.body.classList.contains('connected')){
+    message.textContent='Enable one speaker and unmute it and the master output first.'
+    return
+  }
+  measuring=true
+  for(const el of document.querySelectorAll('input,button'))el.disabled=true
+  let stream,ctx
+  try{
+    ctx=new AudioContext({sampleRate:24000})
+    await ctx.resume()
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})
+    const analyser=ctx.createAnalyser()
+    analyser.fftSize=32768
+    const mic=ctx.createMediaStreamSource(stream)
+    mic.connect(analyser)
+    const wave=sweep(ctx.sampleRate)
+    const clip=ctx.createBuffer(1,wave.length,ctx.sampleRate)
+    clip.copyToChannel(wave,0)
+    const timings=[]
+    message.textContent='Measuring '+d.name+'...'
+    for(let pass=0;pass<2;pass++){
+      if(document.hidden||!document.body.classList.contains('connected')||active().length!==1||active()[0].id!==d.id||active()[0].delay!==d.delay)throw Error()
+      const tone=ctx.createBufferSource()
+      tone.buffer=clip
+      tone.connect(ctx.destination)
+      const start=ctx.currentTime+.45
+      tone.start(start)
+      await new Promise(resolve=>setTimeout(resolve,1500))
+      const samples=new Float32Array(analyser.fftSize)
+      analyser.getFloatTimeDomainData(samples)
+      const since=ctx.currentTime-start
+      const t=arrival(samples,wave,ctx.sampleRate)
+      if(t===null||since>1.3||active().length!==1||active()[0].id!==d.id)throw Error()
+      timings.push(1000*(t+since-samples.length/ctx.sampleRate))
+    }
+    if(Math.abs(timings[0]-timings[1])>18)throw Error()
+    readings.set(d.id,(timings[0]+timings[1])/2-d.delay)
+    showReadings()
+    message.textContent='Measured '+d.name+'. Repeat with the next speaker.'
+  }catch{
+    message.textContent='No reliable reading. Check microphone access and audio routing, then retry in a quiet room.'
+  }finally{
+    stream?.getTracks().forEach(track=>track.stop())
+    if(ctx)await ctx.close().catch(()=>{})
+    measuring=false
+    sync()
+  }
 }
 sync()
 setInterval(()=>{if(!document.hidden)sync()},1500)
