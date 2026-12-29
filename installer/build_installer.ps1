@@ -5,14 +5,30 @@
 .DESCRIPTION
     1. Publishes MultiAudio.App as self-contained single-file win-x64 Release binary to installer/dist/MultiAudio.exe.
     2. Searches for Inno Setup compiler (iscc.exe) in PATH, ${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe, and ${env:ProgramFiles}\Inno Setup 6\iscc.exe.
-    3. If iscc.exe is missing, prints clear instructions with official download link (https://jrsoftware.org/isdl.php) and exits with code 0.
+    3. If iscc.exe is missing, publishes the WPF installer.
     4. If iscc.exe is found, compiles installer/MultiAudio.iss to produce installer/Output/MultiAudio-Setup.exe.
 #>
 
 [CmdletBinding()]
-param()
+param(
+    [string]$SigningThumbprint,
+    [uri]$TimestampServer
+)
 
 $ErrorActionPreference = 'Stop'
+
+function Set-MultiAudioSignature([string]$Path) {
+    if (!$SigningThumbprint) { return }
+    if (!$TimestampServer -or $TimestampServer.Scheme -ne 'https') {
+        throw "Specify an HTTPS timestamp server for signed releases."
+    }
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
+    if (!$certificate.HasPrivateKey) { throw "The signing certificate has no private key." }
+    $result = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $certificate -HashAlgorithm SHA256 -TimestampServer $TimestampServer.AbsoluteUri
+    if ($result.Status -ne 'Valid' -or !$result.TimeStamperCertificate) {
+        throw "Could not verify timestamped signature on $Path."
+    }
+}
 
 $ScriptDir = $PSScriptRoot
 $RepoRoot = (Resolve-Path "$ScriptDir\..").Path
@@ -75,6 +91,7 @@ try {
         exit 1
     }
 
+    Set-MultiAudioSignature $publishedExe.FullName
     # Move/Copy to installer/dist/MultiAudio.exe and dist/windows/MultiAudio.exe
     Copy-Item -Path $publishedExe.FullName -Destination $TargetExe -Force
     $RootWinDistDir = Join-Path $RepoRoot "dist\windows"
@@ -184,7 +201,6 @@ if (-not $isccPath) {
         }
 
         Copy-Item -Path $builtSetup.FullName -Destination $setupExe -Force
-        Copy-Item -Path $builtSetup.FullName -Destination $RootWinSetupExe -Force
     }
     finally {
         if (Test-Path $TempSetupDir) {
@@ -202,12 +218,11 @@ else {
         exit $LASTEXITCODE
     }
 
-    if (Test-Path $setupExe) {
-        Copy-Item -Path $setupExe -Destination $RootWinSetupExe -Force
-    }
 }
 
 if (Test-Path $setupExe) {
+    Set-MultiAudioSignature $setupExe
+    Copy-Item -LiteralPath $setupExe -Destination $RootWinSetupExe -Force
     $setupItem = Get-Item $setupExe
     Write-Host ""
     Write-Host "================================================================================" -ForegroundColor Green

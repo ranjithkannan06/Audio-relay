@@ -6,13 +6,13 @@ MultiAudio sends desktop sound to connected Bluetooth speakers and headphones. P
 | --- | --- | --- |
 | Windows x64 | VB-CABLE, WASAPI and NAudio | Master and device volume, mute, enable, delay, diagnostics |
 | Linux | PulseAudio or PipeWire-Pulse and BlueZ | Master and device volume, mute, enable, delay, diagnostics |
-| macOS, experimental | Core Audio default output or temporary stacked aggregate | Choose outputs, stop routing |
+| macOS, experimental | Core Audio default output or temporary stacked aggregate | Choose outputs, grouped hardware volume and mute where available, per-device delay |
 
 ## Using the app
 
 1. Connect your Bluetooth outputs in system settings. Start with the device volume low.
 2. Open MultiAudio. On Windows, install VB-CABLE if prompted. On Linux, open the virtual audio setup panel. Set MultiCaster as the default once you have an enabled device. Audio sent to the virtual device will be silent without an active output.
-3. Enable the speakers you want. If one plays early, add delay to that device in small increments. Queue control reduces clock drift. It cannot measure or remove a speaker's internal latency.
+3. Enable the speakers you want. If one plays early, add delay to that device in small increments. Queue control reduces clock drift. To estimate relative delay, open **Speaker alignment** in the local dashboard. Enable one speaker at a time, pause other playback, allow microphone access and measure each speaker from the same position. Apply suggested delays and re-enable the speakers. Two quiet sweeps are compared locally. The estimates include room and microphone effects. Use manual adjustment if readings are inconsistent.
 4. Choose **Open local dashboard** to control the mixer in a browser on the same computer. The app starts a server on an ephemeral IPv4 loopback port and supplies a session token in the URL fragment. Keep that link private. Reopen from the app after a restart.
 5. Close the window to keep routing in the tray or menu bar. Choose **Exit MultiAudio** or **Quit MultiAudio** to stop. On Linux without a tray, minimize instead. Closing the window there exits the app.
 
@@ -41,6 +41,8 @@ bash MultiAudio.Linux/build_linux.sh
 bash dist/linux/install.sh
 ~~~
 
+For a managed install, use the Debian package instead of install.sh. Install dpkg-dev, run **bash MultiAudio.Linux/package_deb.sh** after the build and install the generated package with **sudo apt install ./dist/multiaudio-amd64.deb** on compatible x86-64 Ubuntu systems.
+
 Launch MultiAudio from the application menu. The binary uses system Qt and PulseAudio libraries. Rebuild on the target distribution when library versions differ.
 
 ### macOS preview
@@ -52,7 +54,7 @@ brew install cmake qt
 bash MultiAudio.Mac/build.sh
 ~~~
 
-Unzip **dist/macos/MultiAudio.zip** and drag **MultiAudio.app** into Applications. Select connected devices in the window. The build uses ad hoc signing and has not been notarized. A macOS build workflow is provided in **.github/workflows/mac.yml**. Verify on a Mac before distributing.
+Unzip **dist/macos/MultiAudio.zip** and drag **MultiAudio.app** into Applications. Select connected devices in the window. Volume and mute change the actual hardware controls where supported. Group volume sets every selected device to the same level. Delay changes recreate the output and can interrupt playback briefly. The build uses ad hoc signing and has not been notarized. A macOS build workflow is provided in **.github/workflows/mac.yml**. Verify on a Mac before distributing.
 
 ## Source map
 
@@ -63,3 +65,9 @@ Unzip **dist/macos/MultiAudio.zip** and drag **MultiAudio.app** into Application
 - **dist/** contains local build outputs ignored by Git.
 
 See [review and release checks](REVIEW.md) for issues found, remaining risks and validation steps.
+
+## Release verification
+
+Run **dotnet test MultiAudio/MultiAudio.sln** on a Windows audio test system with VB-CABLE installed. Run **node Dashboard/calibration.test.mjs** to test the alignment estimator. On Ubuntu amd64, run **python3 MultiAudio.Linux/tests/package_smoke.py** after creating the Debian package. It extracts the package to a temporary directory with a separate runtime socket and an intentionally unavailable audio server.
+
+Windows publishing accepts **-SigningThumbprint** and **-TimestampServer** for a current-user certificate with a private key and an HTTPS timestamp service. Without these options, builds are unsigned. The Mac build defaults to ad hoc signing. To sign with Developer ID set **MAC_SIGN_IDENTITY**. Setting **NOTARY_PROFILE** additionally submits the built zip to Apple using the named keychain profile and staples the approved ticket. These credential-dependent paths have not been tested here.
