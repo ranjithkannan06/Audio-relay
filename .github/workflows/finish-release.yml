@@ -1,0 +1,53 @@
+name: Complete a staged MultiAudio release candidate
+on:
+  workflow_run:
+    workflows: ["Build macOS Bluetooth mixer"]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    concurrency: release-candidate
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN: ${{ github.event.workflow_run.id }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Match the approved release candidate to the exact build
+        id: draft
+        run: |
+          set -euo pipefail
+          if [[ "$SHA" != e01483bd910d006a2419437cb00e4408728c575b ]]; then exit 0; fi
+          gh api "repos/$REPO/releases/504299748" > release.json
+          jq -e --arg sha "$SHA" '.draft and .prerelease and .target_commitish == $sha and .tag_name == "v1.0.0-rc.1"' release.json
+          echo 'ready=yes' >> "$GITHUB_OUTPUT"
+      - name: Verify all three installers and publish the prerelease
+        if: steps.draft.outputs.ready == 'yes'
+        run: |
+          set -euo pipefail
+          endpoint="repos/$REPO/releases/504299748"
+          gh run download "$RUN" --repo "$REPO" -n MultiAudio-macOS -D mac
+          test -s mac/MultiAudio.dmg
+          cd mac
+          cat > SHA256SUMS.txt <<'SUMS'
+          6dfb3d72adb372137878c7cec958199c19d02dc9ac3bb95935902002c515b029  MultiAudio-Setup.exe
+          150b9d17383a331206a33c7d612cc822382efd90a9a77ae4d4e3d9212801bd24  multiaudio-amd64.deb
+          SUMS
+          sha256sum MultiAudio.dmg >> SHA256SUMS.txt
+          for file in MultiAudio.dmg SHA256SUMS.txt; do
+            gh api --method POST "https://uploads.github.com/$endpoint/assets?name=$file" -H 'Content-Type: application/octet-stream' --input "$file" --silent
+          done
+          gh api "$endpoint" > ../final.json
+          sha256sum SHA256SUMS.txt >> ../verify
+          cat SHA256SUMS.txt >> ../verify
+          while read -r digest name; do
+            jq -e --arg name "$name" --arg hash "sha256:$digest" '.assets[] | select(.name == $name) | .state == "uploaded" and .digest == $hash' ../final.json
+          done < ../verify
+          gh api --method PATCH "$endpoint" -F draft=false -F prerelease=true --jq .html_url
