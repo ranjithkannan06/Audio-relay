@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-qt="$(brew --prefix qtbase)"
-cmake -S MultiAudio.Mac -B MultiAudio.Mac/build -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_BUILD_TYPE=Release
+qt="${QT_ROOT_DIR:-$(brew --prefix qtbase)}"
+cmake -S MultiAudio.Mac -B MultiAudio.Mac/build -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES:-$(uname -m)}"
 cmake --build MultiAudio.Mac/build --parallel
 mkdir -p dist/macos
 app=MultiAudio.Mac/build/MultiAudio.app
@@ -13,6 +13,9 @@ else
     codesign --force --deep --sign - "$app"
 fi
 codesign --verify --deep --strict "$app"
+if [[ "${CMAKE_OSX_ARCHITECTURES:-}" == "arm64;x86_64" ]]; then
+    lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/MultiAudio"
+fi
 "$app/Contents/MacOS/MultiAudio" --self-test
 ditto -c -k --keepParent "$app" dist/macos/MultiAudio.zip
 

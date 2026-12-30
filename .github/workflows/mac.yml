@@ -5,12 +5,16 @@ on:
     paths: ['MultiAudio.Mac/**', 'Dashboard/**', '.github/workflows/mac.yml']
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: node Dashboard/calibration.test.mjs
-      - run: brew install qtbase qtsvg qttools
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          cache: true
+      - run: echo 'CMAKE_OSX_ARCHITECTURES=arm64;x86_64' >> "$GITHUB_ENV"
       - run: bash MultiAudio.Mac/build.sh
       - uses: actions/upload-artifact@v4
         with:
