@@ -70,4 +70,12 @@ See [review and release checks](REVIEW.md) for issues found, remaining risks and
 
 Run **dotnet test MultiAudio/MultiAudio.sln** on a Windows audio test system with VB-CABLE installed. Run **node Dashboard/calibration.test.mjs** to test the alignment estimator. On Ubuntu amd64, run **python3 MultiAudio.Linux/tests/package_smoke.py** after creating the Debian package. It extracts the package to a temporary directory with a separate runtime socket and an intentionally unavailable audio server.
 
-Windows publishing accepts **-SigningThumbprint** and **-TimestampServer** for a current-user certificate with a private key and an HTTPS timestamp service. Without these options, builds are unsigned. The Mac build defaults to ad hoc signing. To sign with Developer ID set **MAC_SIGN_IDENTITY**. Setting **NOTARY_PROFILE** additionally submits the built zip to Apple using the named keychain profile and staples the approved ticket. These credential-dependent paths have not been tested here.
+### Building signed installers
+
+Use a clean checkout of the same commit on each platform. Ordinary CI builds are for testing. The following release modes stop when signing credentials are missing.
+
+- **Windows** Run `./installer/build_installer.ps1 -StableRelease -SigningThumbprint $thumbprint -TimestampServer $timestampUrl` with a trusted code-signing certificate in the current user's personal store and an HTTPS timestamp service. The script checks the signer and timestamp on both binaries. For unattended testing without downloading VB-CABLE, use `MultiAudio-Setup.exe --silent --skip-driver`.
+- **Ubuntu** After the Linux build, run `STABLE_RELEASE=1 LINUX_SIGNING_KEY="$fingerprint" bash MultiAudio.Linux/package_deb.sh`. Distribute the detached signature alongside the package. Verify the public key fingerprint independently before running `gpg --verify dist/multiaudio-amd64.deb.asc dist/multiaudio-amd64.deb`.
+- **macOS** On a Mac with universal Qt, export `MAC_SIGN_IDENTITY` for the Developer ID Application certificate and `NOTARY_PROFILE` for a stored notarytool keychain profile. Run `STABLE_RELEASE=1 CMAKE_OSX_ARCHITECTURES='arm64;x86_64' bash MultiAudio.Mac/build.sh`. The script checks Apple's response, staples tickets to the app and disk image, checks Gatekeeper and runs the mounted app's self-test.
+
+Before publishing, test the signed downloads on clean systems with two physical Bluetooth outputs, including reconnection, sleep and wake, and removal. The hosted installer checks do not exercise physical audio or third-party driver installation.
