@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 arch="$(dpkg --print-architecture)"
+if [[ "${STABLE_RELEASE:-0}" == 1 ]]; then
+    : "${LINUX_SIGNING_KEY:?Set the release GPG key fingerprint}"
+fi
 root="$(mktemp -d)"
 trap 'rm -rf -- "$root"' EXIT
 chmod 755 "$root"
@@ -25,4 +28,10 @@ Description: Local Bluetooth mixer for PulseAudio and PipeWire-Pulse
 EOF
 rm "$root/debian/control"
 rmdir "$root/debian"
-dpkg-deb --root-owner-group --build "$root" "dist/multiaudio-$arch.deb"
+deb="dist/multiaudio-$arch.deb"
+rm -f -- "$deb.asc"
+dpkg-deb --root-owner-group --build "$root" "$deb"
+if [[ -n "${LINUX_SIGNING_KEY:-}" ]]; then
+    gpg --local-user "$LINUX_SIGNING_KEY" --armor --detach-sign "$deb"
+    gpg --verify "$deb.asc" "$deb"
+fi

@@ -13,11 +13,15 @@
 param(
     [switch]$BundleDriver,
     [switch]$UseInnoSetup,
+    [switch]$StableRelease,
     [string]$SigningThumbprint,
     [uri]$TimestampServer
 )
 
 $ErrorActionPreference = 'Stop'
+if ($StableRelease -and (!$SigningThumbprint -or !$TimestampServer)) {
+    throw "Stable builds require a signing thumbprint and timestamp server."
+}
 
 function Set-MultiAudioSignature([string]$Path) {
     if (!$SigningThumbprint) { return }
@@ -27,7 +31,8 @@ function Set-MultiAudioSignature([string]$Path) {
     $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
     if (!$certificate.HasPrivateKey) { throw "The signing certificate has no private key." }
     $result = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $certificate -HashAlgorithm SHA256 -TimestampServer $TimestampServer.AbsoluteUri
-    if ($result.Status -ne 'Valid' -or !$result.TimeStamperCertificate) {
+    $result = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($result.Status -ne 'Valid' -or !$result.TimeStamperCertificate -or $result.SignerCertificate.Thumbprint -ne $certificate.Thumbprint) {
         throw "Could not verify timestamped signature on $Path."
     }
 }

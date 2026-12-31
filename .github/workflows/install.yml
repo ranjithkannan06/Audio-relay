@@ -1,0 +1,45 @@
+name: Test installation and removal
+on:
+  workflow_dispatch:
+  push:
+    paths: ['MultiAudio/**', 'installer/**', 'MultiAudio.Linux/**', 'Dashboard/**', '.github/workflows/install.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - run: ./installer/build_installer.ps1
+      - name: Install without third-party drivers and verify the extracted app
+        run: |
+          $installed = "$env:ProgramFiles\MultiAudio"
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MultiAudio'
+          $setup = Start-Process ./dist/windows/MultiAudio-Setup.exe -ArgumentList '--silent','--skip-driver' -Wait -PassThru
+          if ($setup.ExitCode -ne 0 -or !(Test-Path $key)) { throw "Installation failed" }
+          if ((Get-FileHash "$installed\MultiAudio.exe").Hash -ne (Get-FileHash ./dist/windows/MultiAudio.exe).Hash) {
+            throw "Installed app differs from published binary"
+          }
+          $remove = Start-Process "$installed\uninstaller.exe" -ArgumentList '--silent','--uninstall' -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path $installed)) { throw "Incomplete removal" }
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y qtbase5-dev libpulse-dev dpkg-dev
+          bash MultiAudio.Linux/build_linux.sh
+          bash MultiAudio.Linux/package_deb.sh
+          python3 MultiAudio.Linux/tests/package_smoke.py
+      - run: |
+          sudo apt-get install -y ./dist/multiaudio-amd64.deb
+          QT_QPA_PLATFORM=offscreen /usr/bin/MultiAudio --version
+          cmp dist/linux/MultiAudio /usr/bin/MultiAudio
+          sudo apt-get purge -y multiaudio
+          test ! -e /usr/bin/MultiAudio

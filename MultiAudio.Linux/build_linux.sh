@@ -4,6 +4,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_DIR="$SCRIPT_DIR/build"
+# Qt's generated Makefile leaves parentheses in the autorcc command unquoted.
+if [[ "$BUILD_DIR" == *[\(\)]* ]]; then
+    BUILD_DIR="$(mktemp -d /tmp/multiaudio-build.XXXXXXXX)"
+    trap 'rm -rf -- "$BUILD_DIR"' EXIT
+fi
 DIST_DIR="$REPO_ROOT/dist/linux"
 
 echo "=== Building MultiAudio for Linux ==="

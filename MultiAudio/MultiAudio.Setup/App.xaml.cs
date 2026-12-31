@@ -29,7 +29,7 @@ public partial class App : Application
                 else
                 {
                     await InstallerEngine.InstallAsync(
-                        installDriver: true,
+                        installDriver: !e.Args.Any(a => a.Equals("--skip-driver", StringComparison.OrdinalIgnoreCase)),
                         createDesktopShortcut: false,
                         startWithWindows: false,
                         launchAfterInstall: false,
