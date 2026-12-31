@@ -24,8 +24,8 @@ jobs:
         id: draft
         run: |
           set -euo pipefail
-          if [[ "$SHA" != e01483bd910d006a2419437cb00e4408728c575b ]]; then exit 0; fi
           gh api "repos/$REPO/releases/504299748" > release.json
+          if ! jq -e --arg sha "$SHA" '.draft and .target_commitish == $sha' release.json; then exit 0; fi
           jq -e --arg sha "$SHA" '.draft and .prerelease and .target_commitish == $sha and .tag_name == "v1.0.0-rc.1"' release.json
           echo 'ready=yes' >> "$GITHUB_OUTPUT"
       - name: Verify all three installers and publish the prerelease

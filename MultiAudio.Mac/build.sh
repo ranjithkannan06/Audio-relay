@@ -14,7 +14,9 @@ else
 fi
 codesign --verify --deep --strict "$app"
 if [[ "${CMAKE_OSX_ARCHITECTURES:-}" == "arm64;x86_64" ]]; then
-    lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/MultiAudio"
+    binary="$app/Contents/MacOS/MultiAudio"
+    lipo "$binary" -archs
+    lipo "$binary" -verify_arch arm64 x86_64
 fi
 "$app/Contents/MacOS/MultiAudio" --self-test
 ditto -c -k --keepParent "$app" dist/macos/MultiAudio.zip
