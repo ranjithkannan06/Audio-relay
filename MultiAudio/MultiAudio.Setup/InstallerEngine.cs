@@ -322,23 +322,27 @@ public static class InstallerEngine
 
     private static void ScheduleInstallDirectoryCleanup()
     {
-        try
+        File.Delete(InstalledExePath);
+        // The running uninstaller is locked until this process exits. Leave
+        // unrelated files in place, even if someone added them after setup.
+        var cleanup = new ProcessStartInfo
         {
-            if (File.Exists(InstalledExePath))
-            {
-                File.Delete(InstalledExePath);
-            }
-
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                Arguments = $"/c timeout /t 2 /nobreak >nul & rmdir /s /q \"{InstallDirectory}\"",
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                UseShellExecute = false
-            });
-        }
-        catch { }
+            FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            WorkingDirectory = Environment.SystemDirectory,
+            CreateNoWindow = true,
+            UseShellExecute = false
+        };
+        cleanup.Environment["MULTIAUDIO_REMOVE"] = UninstallerPath;
+        cleanup.ArgumentList.Add("-NoProfile");
+        cleanup.ArgumentList.Add("-NonInteractive");
+        cleanup.ArgumentList.Add("-Command");
+        cleanup.ArgumentList.Add(
+            $"Wait-Process -Id {Environment.ProcessId} -Timeout 60 -ErrorAction SilentlyContinue; " +
+            "[IO.File]::Delete($env:MULTIAUDIO_REMOVE); " +
+            "$dir = [IO.Path]::GetDirectoryName($env:MULTIAUDIO_REMOVE); " +
+            "if ([IO.Directory]::Exists($dir) -and ![IO.Directory]::GetFileSystemEntries($dir).Length) " +
+            "{ [IO.Directory]::Delete($dir, $false) }");
+        using var child = Process.Start(cleanup) ?? throw new IOException("Unable to schedule removal.");
     }
 
     private static void RunNetsh(string args)

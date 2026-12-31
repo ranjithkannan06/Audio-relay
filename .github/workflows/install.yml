@@ -26,6 +26,14 @@ jobs:
           }
           $remove = Start-Process "$installed\uninstaller.exe" -ArgumentList '--silent','--uninstall' -Wait -PassThru
           if ($remove.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path $installed)) { throw "Incomplete removal" }
+          $again = Start-Process ./dist/windows/MultiAudio-Setup.exe -ArgumentList '--silent','--skip-driver' -Wait -PassThru
+          if ($again.ExitCode -ne 0) { throw "Reinstall failed" }
+          Set-Content "$installed\keep.txt" 'user file'
+          $remove = Start-Process "$installed\uninstaller.exe" -ArgumentList '--silent','--uninstall' -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$installed\uninstaller.exe") -or
+              (Test-Path "$installed\MultiAudio.exe") -or (Get-Content "$installed\keep.txt") -ne 'user file') {
+            throw "Removal did not preserve only the user file"
+          }
   ubuntu:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
