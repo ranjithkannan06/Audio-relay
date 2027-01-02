@@ -33,17 +33,15 @@ Run **dist/windows/MultiAudio-Setup.exe** for a Start Menu entry and uninstaller
 
 ### Linux
 
-On Ubuntu or Debian with a running PulseAudio or PipeWire-Pulse session run
+From the repository root, run these commands as your desktop user. The first previews native dependencies. The second installs missing packages with your distribution's package manager, builds and tests the app, then installs it for your account.
 
 ~~~sh
-sudo apt install build-essential cmake pkg-config qtbase5-dev libpulse-dev
-bash MultiAudio.Linux/build_linux.sh
-bash dist/linux/install.sh
+bash MultiAudio.Linux/setup.sh --plan
+bash MultiAudio.Linux/setup.sh --install-deps
+"$HOME/.local/bin/MultiAudio"
 ~~~
 
-For a managed install, use the Debian package instead of install.sh. Install dpkg-dev, run **bash MultiAudio.Linux/package_deb.sh** after the build and install the generated package with **sudo apt install ./dist/multiaudio-amd64.deb** on compatible x86-64 Ubuntu systems.
-
-Launch MultiAudio from the application menu. The binary uses system Qt and PulseAudio libraries. Rebuild on the target distribution when library versions differ.
+For setup without package changes, omit `--install-deps`. See the [Linux guide](docs/linux.md) for verified distributions, system installation, Debian packaging, removal and troubleshooting. Audio routing requires a PulseAudio or PipeWire-Pulse session with connected BlueZ outputs.
 
 ### macOS preview
 

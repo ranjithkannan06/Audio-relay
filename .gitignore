@@ -27,6 +27,8 @@ VBCABLE*
 **/obj/
 **/publish/
 **/TestResults/
+__pycache__/
+*.py[cod]
 *.exe
 *.dll
 *.pdb
