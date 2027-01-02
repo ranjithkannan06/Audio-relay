@@ -1,0 +1,40 @@
+name: Linux compatibility
+on:
+  push:
+    paths: ['MultiAudio.Linux/**', 'Dashboard/**', '.github/workflows/linux.yml']
+  pull_request:
+    paths: ['MultiAudio.Linux/**', 'Dashboard/**', '.github/workflows/linux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        arch: [amd64]
+        image:
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - debian:12
+          - debian:13
+          - fedora:latest
+          - archlinux:latest
+          - kalilinux/kali-rolling:latest
+          - opensuse/tumbleweed:latest
+          - rockylinux:9
+          - almalinux:9
+        include:
+          - image: ubuntu:24.04
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    name: ${{ matrix.image }} / ${{ matrix.arch || 'amd64' }}
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build, test and install in the distribution
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: bash MultiAudio.Linux/tests/container.sh "$IMAGE"

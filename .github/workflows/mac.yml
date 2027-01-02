@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths: ['MultiAudio.Mac/**', 'Dashboard/**', '.github/workflows/mac.yml']
+permissions:
+  contents: read
 jobs:
   mac:
     runs-on: macos-15-intel

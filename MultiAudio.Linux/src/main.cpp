@@ -78,7 +78,7 @@ void PrintUsage() {
               << "  --check-driver      Exit 0 if MultiCaster virtual sink is present, else 1\n"
               << "  --install-driver    Load MultiCaster virtual sink and set as default\n"
               << "  --restore-default   Restore previous default sink\n"
-              << "  --list-devices      List active hardware output sinks\n"
+              << "  --list-devices      List active Bluetooth output sinks\n"
               << "  --version           Print version and exit\n"
               << "  --help              Show this help\n";
 }
@@ -114,7 +114,6 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: " << eng.LastError() << "\n";
                 return 1;
             }
-            usleep(250000);
             auto devs = eng.GetDevices();
             std::cout << "Active Linux Audio Sinks (" << devs.size() << "):\n";
             for (const auto& d : devs) {
@@ -140,13 +139,23 @@ int main(int argc, char* argv[]) {
             std::cerr << "Failed to connect to PulseAudio/PipeWire: " << engine.LastError() << "\n";
             return 1;
         }
-        engine.SetupVirtualSinkAndDefault();
+        if (!engine.SetupVirtualSinkAndDefault()) {
+            std::cerr << "Could not create or select the MultiCaster output. Check the audio server's module permissions.\n";
+            engine.Stop(false);
+            return 1;
+        }
         std::cout << "MultiAudio headless daemon running (Ctrl+C to stop cleanly)...\n";
         while (!g_quitRequested) {
             sleep(1);
         }
         engine.Stop();
         return 0;
+    }
+
+    if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
+        && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && !qEnvironmentVariableIsSet("WAYLAND_SOCKET")) {
+        std::cerr << "No desktop display detected. Run MultiAudio --headless or --help.\n";
+        return 1;
     }
 
     // Single-instance check for GUI mode

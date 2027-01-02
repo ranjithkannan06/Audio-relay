@@ -1,10 +1,11 @@
 #include "core/SettingsStorage.hpp"
+#include <QDir>
+#include <QSaveFile>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
-#include <sys/stat.h>
 
 namespace multiaudio {
 
@@ -42,31 +43,6 @@ std::string UnescapeJson(const std::string& s) {
         out += s[i];
     }
     return out;
-}
-
-bool EnsureDirectory(const std::string& dir) {
-    struct stat st{};
-    if (stat(dir.c_str(), &st) == 0) {
-        return S_ISDIR(st.st_mode);
-    }
-    size_t pos = 0;
-    std::string current;
-    if (!dir.empty() && dir[0] == '/') {
-        current = "/";
-        pos = 1;
-    }
-    while (pos <= dir.size()) {
-        size_t slash = dir.find('/', pos);
-        std::string part = (slash == std::string::npos) ? dir.substr(pos) : dir.substr(pos, slash - pos);
-        if (!part.empty()) {
-            if (current.empty() || current.back() != '/') current += "/";
-            current += part;
-            mkdir(current.c_str(), 0755);
-        }
-        if (slash == std::string::npos) break;
-        pos = slash + 1;
-    }
-    return stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 std::string Trim(const std::string& s) {
@@ -109,11 +85,12 @@ std::string StripQuotes(const std::string& v) {
 std::string SettingsStorage::GetConfigFilePath() {
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
     std::string baseDir;
-    if (xdg && xdg[0] != '\0') {
+    if (xdg && xdg[0] == '/') {
         baseDir = xdg;
     } else {
         const char* home = std::getenv("HOME");
-        baseDir = (home && home[0] != '\0') ? std::string(home) + "/.config" : "/tmp";
+        if (!home || home[0] != '/') return {};
+        baseDir = std::string(home) + "/.config";
     }
     return baseDir + "/MultiAudio/settings.json";
 }
@@ -202,14 +179,11 @@ AppSettings SettingsStorage::LoadFromPath(const std::string& path) {
 }
 
 bool SettingsStorage::SaveImmediateToPath(const AppSettings& settings, const std::string& path) {
+    if (path.empty()) return false;
     size_t slash = path.find_last_of('/');
-    if (slash != std::string::npos) {
-        EnsureDirectory(path.substr(0, slash));
-    }
-
-    std::string tmpPath = path + ".tmp";
-    std::ofstream out(tmpPath, std::ios::trunc);
-    if (!out.is_open()) return false;
+    if (slash != std::string::npos && slash > 0 &&
+        !QDir().mkpath(QString::fromStdString(path.substr(0, slash)))) return false;
+    std::ostringstream out;
 
     out << "{\n";
     out << "  \"masterVolume\": " << settings.masterVolume << ",\n";
@@ -233,9 +207,11 @@ bool SettingsStorage::SaveImmediateToPath(const AppSettings& settings, const std
     }
     out << "  }\n";
     out << "}\n";
-    out.close();
-
-    return std::rename(tmpPath.c_str(), path.c_str()) == 0;
+    QSaveFile file(QString::fromStdString(path));
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    const auto data = out.str();
+    const auto bytes = static_cast<qint64>(data.size());
+    return file.write(data.data(), bytes) == bytes && file.commit();
 }
 
 } // namespace multiaudio
