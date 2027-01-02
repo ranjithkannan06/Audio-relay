@@ -6,9 +6,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt5 COMPONENTS Widgets Network REQUIRED)
+find_package(Qt5 5.12 COMPONENTS Widgets Network REQUIRED)
+find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(PULSE REQUIRED libpulse)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
 add_library(multiaudio_linux_core STATIC
     src/core/AudioFiltering.cpp
@@ -18,12 +19,12 @@ add_library(multiaudio_linux_core STATIC
 
 target_include_directories(multiaudio_linux_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${PULSE_INCLUDE_DIRS}
 )
 
 target_link_libraries(multiaudio_linux_core PUBLIC
-    ${PULSE_LIBRARIES}
-    pthread
+    PkgConfig::PULSE
+    Threads::Threads
+    Qt5::Core
 )
 
 target_compile_options(multiaudio_linux_core PRIVATE
@@ -61,6 +62,14 @@ target_compile_options(multiaudio_linux_tests PRIVATE
 )
 
 add_test(NAME MultiAudioLinuxTests COMMAND multiaudio_linux_tests)
+add_test(NAME LinuxCliVersion COMMAND MultiAudio --version)
+set_tests_properties(LinuxCliVersion PROPERTIES PASS_REGULAR_EXPRESSION "MultiAudio Linux 1.0.0")
+add_test(NAME LinuxNoAudioServer COMMAND MultiAudio --headless)
+add_test(NAME LinuxNoDesktop COMMAND MultiAudio)
+set_tests_properties(LinuxNoAudioServer LinuxNoDesktop PROPERTIES WILL_FAIL TRUE)
+set_tests_properties(MultiAudioLinuxTests LinuxCliVersion LinuxNoAudioServer LinuxNoDesktop
+    PROPERTIES TIMEOUT 20 ENVIRONMENT
+    "DISPLAY=;WAYLAND_DISPLAY=;QT_QPA_PLATFORM=;PULSE_SERVER=unix:${CMAKE_CURRENT_BINARY_DIR}/absent.sock")
 
 add_executable(mixer_server_tests tests/mixer_server_tests.cpp ../Dashboard/mixer.qrc)
 target_link_libraries(mixer_server_tests PRIVATE Qt5::Widgets Qt5::Network)

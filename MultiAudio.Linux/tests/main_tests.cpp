@@ -5,6 +5,7 @@
 #include "core/LatencyServo.hpp"
 #include "core/PulseAudioEngine.hpp"
 #include "core/SettingsStorage.hpp"
+#include <QTemporaryDir>
 
 #include <cassert>
 #include <cmath>
@@ -176,8 +177,11 @@ void TestAudioFilteringRules() {
 }
 
 void TestSettingsPersistenceRoundtrip() {
-    const std::string tmpPath = "/tmp/multiaudio_test_settings.json";
-    std::remove(tmpPath.c_str());
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto tmpPath = directory.filePath("nested/settings.json").toStdString();
+    ASSERT_TRUE(!SettingsStorage::SaveImmediateToPath({}, ""));
+    ASSERT_TRUE(!SettingsStorage::SaveImmediateToPath({}, directory.path().toStdString()));
 
     AppSettings s;
     s.masterVolume = 0.65f;

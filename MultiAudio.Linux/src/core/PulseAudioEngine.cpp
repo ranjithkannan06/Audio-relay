@@ -489,6 +489,31 @@ void ModuleIndexCb(pa_context* /*c*/, uint32_t idx, void* userdata) {
     if (auto* eng = static_cast<PulseAudioEngine*>(userdata)) eng->HandleModuleLoaded(idx);
 }
 
+// Call with the PulseAudio loop locked and the engine connection held.
+// Always detach callbacks before the caller's result variable goes away.
+bool WaitForReply(pa_threaded_mainloop* loop, pa_operation* op) {
+    if (!op) return false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (pa_operation_get_state(op) == PA_OPERATION_RUNNING &&
+           std::chrono::steady_clock::now() < deadline) {
+        pa_threaded_mainloop_unlock(loop);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        pa_threaded_mainloop_lock(loop);
+    }
+    const bool done = pa_operation_get_state(op) == PA_OPERATION_DONE;
+    if (!done) pa_operation_cancel(op);
+    pa_operation_unref(op);
+    return done;
+}
+
+bool SelectDefault(pa_threaded_mainloop* loop, pa_context* context, const char* name) {
+    bool accepted = false;
+    auto result = [](pa_context*, int success, void* output) {
+        *static_cast<bool*>(output) = success != 0;
+    };
+    return WaitForReply(loop, pa_context_set_default_sink(context, name, result, &accepted)) && accepted;
+}
+
 void CaptureReadCb(pa_stream* s, size_t /*nbytes*/, void* userdata) {
     if (auto* eng = static_cast<PulseAudioEngine*>(userdata)) eng->HandleCaptureData(s);
 }
@@ -576,7 +601,6 @@ void PulseAudioEngine::ConnectPulseContext() {
     }
     pa_threaded_mainloop_unlock(mainloop_);
 
-    rawContextState_.store(static_cast<int>(PA_CONTEXT_UNCONNECTED));
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
     {
         std::unique_lock<std::mutex> wlk(ctxWaitMutex_);
@@ -613,7 +637,11 @@ void PulseAudioEngine::ConnectPulseContext() {
 
         stagingSinks_.clear();
         pa_operation* listOp = pa_context_get_sink_info_list(context_, SinkInfoCb, this);
-        if (listOp) pa_operation_unref(listOp);
+        if (!WaitForReply(mainloop_, listOp)) {
+            daemonConnected_.store(false);
+            std::lock_guard<std::mutex> lk(stateMutex_);
+            lastError_ = "Failed to enumerate audio outputs";
+        }
     }
 
     pa_threaded_mainloop_unlock(mainloop_);
@@ -658,7 +686,10 @@ void PulseAudioEngine::DisconnectPulseContext() {
 void PulseAudioEngine::HandleContextState() {
     if (!context_) return;
     pa_context_state_t st = pa_context_get_state(context_);
-    rawContextState_.store(static_cast<int>(st));
+    {
+        std::lock_guard<std::mutex> lock(ctxWaitMutex_);
+        rawContextState_.store(static_cast<int>(st));
+    }
     if (st == PA_CONTEXT_READY) {
         daemonConnected_.store(true);
     } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
@@ -963,14 +994,15 @@ bool PulseAudioEngine::SetupVirtualSinkAndDefault() {
 
     if (!virtualSinkFound_.load()) {
         pa_threaded_mainloop_lock(mainloop_);
+        bool loaded = false;
         if (pa_context_get_state(context_) == PA_CONTEXT_READY) {
             std::string args = std::string("sink_name=") + VIRTUAL_SINK_NAME +
                 " rate=48000 channels=2 sink_properties=device.description=" + VIRTUAL_SINK_DESC;
             pa_operation* op = pa_context_load_module(context_, "module-null-sink", args.c_str(), ModuleIndexCb, this);
-            if (op) pa_operation_unref(op);
+            loaded = WaitForReply(mainloop_, op) && loadedModuleIdx_ != PA_INVALID_INDEX;
         }
         pa_threaded_mainloop_unlock(mainloop_);
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (!loaded) return false;
     }
 
     return MakeVirtualSinkDefault();
@@ -982,11 +1014,7 @@ bool PulseAudioEngine::MakeVirtualSinkDefault() {
     pa_threaded_mainloop_lock(mainloop_);
     bool ok = false;
     if (pa_context_get_state(context_) == PA_CONTEXT_READY) {
-        pa_operation* op = pa_context_set_default_sink(context_, VIRTUAL_SINK_NAME, nullptr, nullptr);
-        if (op) {
-            pa_operation_unref(op);
-            ok = true;
-        }
+        ok = SelectDefault(mainloop_, context_, VIRTUAL_SINK_NAME);
     }
     pa_threaded_mainloop_unlock(mainloop_);
     RefreshDevices();
@@ -1006,11 +1034,7 @@ bool PulseAudioEngine::RestorePreviousDefaultSink() {
     pa_threaded_mainloop_lock(mainloop_);
     bool ok = false;
     if (pa_context_get_state(context_) == PA_CONTEXT_READY) {
-        pa_operation* op = pa_context_set_default_sink(context_, prev.c_str(), nullptr, nullptr);
-        if (op) {
-            pa_operation_unref(op);
-            ok = true;
-        }
+        ok = SelectDefault(mainloop_, context_, prev.c_str());
     }
     pa_threaded_mainloop_unlock(mainloop_);
     return ok;
@@ -1253,7 +1277,6 @@ bool PulseAudioEngine::CheckVirtualSinkCli() {
     PulseAudioEngine eng;
     bool ok = eng.Start();
     if (!ok) return false;
-    std::this_thread::sleep_for(std::chrono::milliseconds(250));
     bool found = eng.IsVirtualSinkFound();
     eng.Stop(false);
     return found;
@@ -1262,8 +1285,12 @@ bool PulseAudioEngine::CheckVirtualSinkCli() {
 int PulseAudioEngine::InstallVirtualSinkCli() {
     PulseAudioEngine eng;
     if (!eng.Start()) return 2;
-    std::this_thread::sleep_for(std::chrono::milliseconds(250));
     bool ok = eng.SetupVirtualSinkAndDefault();
+    // --install-driver leaves the sink present until the audio session ends.
+    if (ok) {
+        std::lock_guard<std::recursive_mutex> lock(eng.connectionMutex_);
+        eng.loadedModuleIdx_ = PA_INVALID_INDEX;
+    }
     eng.Stop(false);
     return ok ? 0 : 2;
 }
