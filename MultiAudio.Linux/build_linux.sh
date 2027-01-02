@@ -15,7 +15,9 @@ echo "=== Building MultiAudio for Linux ==="
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
 
 cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$BUILD_DIR" -j"$(nproc)"
+jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}"
+if [[ -z "${CMAKE_BUILD_PARALLEL_LEVEL:-}" ]] && (( jobs > 4 )); then jobs=4; fi
+cmake --build "$BUILD_DIR" --parallel "$jobs"
 
 echo ""
 echo "=== Running MultiAudio Linux Unit Tests ==="
@@ -28,6 +30,8 @@ cp "$BUILD_DIR/multiaudio_linux_tests" "$DIST_DIR/multiaudio_linux_tests"
 cp "$SCRIPT_DIR/resources/multiaudio.svg" "$DIST_DIR/multiaudio.svg"
 cp "$SCRIPT_DIR/resources/multiaudio.desktop" "$DIST_DIR/multiaudio.desktop"
 cp "$SCRIPT_DIR/resources/install.sh" "$DIST_DIR/install.sh"
+cp "$SCRIPT_DIR/resources/uninstall.sh" "$DIST_DIR/uninstall.sh"
+chmod +x "$DIST_DIR/uninstall.sh"
 chmod +x "$DIST_DIR/MultiAudio" "$DIST_DIR/multiaudio_linux_tests" "$DIST_DIR/install.sh"
 
 echo "Linux build staged at: $DIST_DIR"

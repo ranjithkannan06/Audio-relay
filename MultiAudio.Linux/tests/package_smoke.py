@@ -1,15 +1,23 @@
 """Launch the extracted Qt package without touching the user's audio session."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--binary", type=Path)
+args = parser.parse_args()
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
-    subprocess.run(["dpkg-deb", "-x", "dist/multiaudio-amd64.deb", folder], check=True)
+    if args.binary:
+        binary = args.binary.resolve(strict=True)
+    else:
+        arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+        subprocess.run(["dpkg-deb", "-x", f"dist/multiaudio-{arch}.deb", folder], check=True)
+        binary = root / "usr/bin/MultiAudio"
     root.chmod(0o700)
-    binary = root / "usr/bin/MultiAudio"
     env = dict(os.environ, HOME=folder, XDG_RUNTIME_DIR=folder, XDG_CONFIG_HOME=folder,
                PULSE_SERVER="unix:" + folder + "/absent", QT_QPA_PLATFORM="offscreen")
     subprocess.run([binary, "--version"], env=env, check=True)
