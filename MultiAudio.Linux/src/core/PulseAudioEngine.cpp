@@ -73,7 +73,7 @@ public:
         }
 
         pa_sample_spec spec{};
-        spec.format = PA_SAMPLE_FLOAT32LE;
+        spec.format = PA_SAMPLE_FLOAT32NE;
         spec.rate = static_cast<uint32_t>(info_.sampleRate);
         spec.channels = 2;
 
@@ -889,7 +889,7 @@ void PulseAudioEngine::StartCaptureLocked() {
     if (!context_ || pa_context_get_state(context_) != PA_CONTEXT_READY) return;
 
     pa_sample_spec spec{};
-    spec.format = PA_SAMPLE_FLOAT32LE;
+    spec.format = PA_SAMPLE_FLOAT32NE;
     spec.rate = 48000;
     spec.channels = 2;
 

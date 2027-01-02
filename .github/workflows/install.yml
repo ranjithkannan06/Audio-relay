@@ -49,5 +49,9 @@ jobs:
           sudo apt-get install -y ./dist/multiaudio-amd64.deb
           QT_QPA_PLATFORM=offscreen /usr/bin/MultiAudio --version
           cmp dist/linux/MultiAudio /usr/bin/MultiAudio
+          sudo apt-get install -y pulseaudio-utils pipewire-pulse wireplumber dbus-daemon
+          dbus-run-session -- bash MultiAudio.Linux/tests/audio.sh pipewire
+          sudo apt-get install -y pulseaudio
+          bash MultiAudio.Linux/tests/audio.sh pulseaudio
           sudo apt-get purge -y multiaudio
           test ! -e /usr/bin/MultiAudio
