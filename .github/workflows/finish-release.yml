@@ -1,53 +1,86 @@
-name: Complete a staged MultiAudio release candidate
+name: Publish tested installers
 on:
-  workflow_run:
-    workflows: ["Build macOS Bluetooth mixer"]
-    branches: [main]
-    types: [completed]
-
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New release candidate tag
+        required: true
+      installers:
+        description: Successful Windows and Ubuntu workflow run ID
+        required: true
+      mac:
+        description: Successful macOS workflow run ID
+        required: true
 permissions:
   actions: read
   contents: write
-
 jobs:
   publish:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     concurrency: release-candidate
     env:
       GH_TOKEN: ${{ github.token }}
-      SHA: ${{ github.event.workflow_run.head_sha }}
-      RUN: ${{ github.event.workflow_run.id }}
-      REPO: ${{ github.repository }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      INSTALLERS: ${{ inputs.installers }}
+      MAC: ${{ inputs.mac }}
     steps:
-      - name: Match the approved release candidate to the exact build
-        id: draft
+      - name: Check the build sources and download tested installers
         run: |
           set -euo pipefail
-          gh api "repos/$REPO/releases/504299748" > release.json
-          if ! jq -e --arg sha "$SHA" '.draft and .target_commitish == $sha' release.json; then exit 0; fi
-          jq -e --arg sha "$SHA" '.draft and .prerelease and .target_commitish == $sha and .tag_name == "v1.0.0-rc.1"' release.json
-          echo 'ready=yes' >> "$GITHUB_OUTPUT"
-      - name: Verify all three installers and publish the prerelease
-        if: steps.draft.outputs.ready == 'yes'
-        run: |
-          set -euo pipefail
-          endpoint="repos/$REPO/releases/504299748"
-          gh run download "$RUN" --repo "$REPO" -n MultiAudio-macOS -D mac
-          test -s mac/MultiAudio.dmg
-          cd mac
-          cat > SHA256SUMS.txt <<'SUMS'
-          6dfb3d72adb372137878c7cec958199c19d02dc9ac3bb95935902002c515b029  MultiAudio-Setup.exe
-          150b9d17383a331206a33c7d612cc822382efd90a9a77ae4d4e3d9212801bd24  multiaudio-amd64.deb
-          SUMS
-          sha256sum MultiAudio.dmg >> SHA256SUMS.txt
-          for file in MultiAudio.dmg SHA256SUMS.txt; do
-            gh api --method POST "https://uploads.github.com/$endpoint/assets?name=$file" -H 'Content-Type: application/octet-stream' --input "$file" --silent
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          verify_run() {
+            [[ "$1" =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/actions/runs/$1" |
+              jq -e --arg sha "$GITHUB_SHA" --arg path ".github/workflows/$2.yml" --arg repo "$GH_REPO" '
+              .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and
+              .path == $path and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")'
+          }
+          verify_run "$INSTALLERS" install
+          verify_run "$MAC" mac
+          gh run download "$INSTALLERS" -n MultiAudio-Windows
+          gh run download "$INSTALLERS" -n MultiAudio-Linux
+          gh run download "$MAC" -n MultiAudio-macOS
+          for name in MultiAudio-Setup.exe multiaudio-amd64.deb MultiAudio.dmg; do
+            test -s "$name"
+            sha256sum "$name" >> SHA256SUMS.txt
           done
-          gh api "$endpoint" > ../final.json
-          sha256sum SHA256SUMS.txt >> ../verify
-          cat SHA256SUMS.txt >> ../verify
-          while read -r digest name; do
-            jq -e --arg name "$name" --arg hash "sha256:$digest" '.assets[] | select(.name == $name) | .state == "uploaded" and .digest == $hash' ../final.json
-          done < ../verify
-          gh api --method PATCH "$endpoint" -F draft=false -F prerelease=true --jq .html_url
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish only after all uploaded digests match
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          ## MultiAudio for Bluetooth speakers and headphones
+
+          Pair and connect your outputs in system settings before opening MultiAudio.
+
+          | Platform | Download | Installation |
+          | --- | --- | --- |
+          | Windows x64 | MultiAudio-Setup.exe | Run Setup. VB-CABLE is downloaded separately when needed. |
+          | Ubuntu 24.04 x86-64 | multiaudio-amd64.deb | Run \`sudo apt install ./multiaudio-amd64.deb\` from the download directory. |
+          | macOS Intel and Apple silicon | MultiAudio.dmg | Open the disk image and drag MultiAudio into Applications. |
+
+          ### Changes since RC1
+
+          - Linux now detects native build dependencies and supports per-user installation with rollback.
+          - Linux checks virtual output selection and restoration with PulseAudio and PipeWire.
+          - Windows removal preserves unrelated files. Setup supports silent installation without downloading a driver.
+          - The Mac build checks the app directly from the mounted disk image.
+
+          [Linux setup and compatibility](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/linux.md) · [Installation tests](https://github.com/$GH_REPO/actions/runs/$INSTALLERS) · [Mac build](https://github.com/$GH_REPO/actions/runs/$MAC)
+
+          **Release candidate.** Windows is unsigned and the Mac build is ad hoc signed without notarization. The Debian package has no publisher signature. Verify downloads against SHA256SUMS.txt. Physical multi-device sync and clean Windows driver installation still need hardware validation.
+          EOF
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref != $tag)'
+          id=$(gh api "repos/$GH_REPO/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -F draft=true -F prerelease=true -f name="MultiAudio ${TAG#v}" -F body=@notes.md --jq .id)
+          for file in MultiAudio-Setup.exe multiaudio-amd64.deb MultiAudio.dmg SHA256SUMS.txt; do
+            gh api --method POST -H 'Content-Type: application/octet-stream' --input "$file" "https://uploads.github.com/repos/$GH_REPO/releases/$id/assets?name=$file" --jq .name
+          done
+          gh api "repos/$GH_REPO/releases/$id/assets" > assets.json
+          for file in MultiAudio-Setup.exe multiaudio-amd64.deb MultiAudio.dmg SHA256SUMS.txt; do
+            digest=$(sha256sum "$file" | cut -d' ' -f1)
+            jq -e --arg file "$file" --arg hash "sha256:$digest" 'any(.[]; .name == $file and .state == "uploaded" and .digest == $hash)' assets.json
+          done
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref
+          gh api --method PATCH "repos/$GH_REPO/releases/$id" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -F draft=false -F prerelease=true --jq .html_url

@@ -34,6 +34,13 @@ jobs:
               (Test-Path "$installed\MultiAudio.exe") -or (Get-Content "$installed\keep.txt") -ne 'user file') {
             throw "Removal did not preserve only the user file"
           }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MultiAudio-Windows
+          path: dist/windows/MultiAudio-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
   ubuntu:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -55,3 +62,9 @@ jobs:
           bash MultiAudio.Linux/tests/audio.sh pulseaudio
           sudo apt-get purge -y multiaudio
           test ! -e /usr/bin/MultiAudio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MultiAudio-Linux
+          path: dist/multiaudio-amd64.deb
+          if-no-files-found: error
+          retention-days: 7

@@ -37,11 +37,13 @@ The separate [Ubuntu package test](https://github.com/ranjithkannan06/Audio-rela
 | Arch Linux and Kali rolling | x86-64 | Both containers passed |
 | openSUSE Tumbleweed | x86-64 | Container passed |
 | Rocky Linux 9.9 and AlmaLinux 9.9 | x86-64 | Both containers passed with CRB |
-| Linux Mint, Pop!_OS | Simulated | APT selection only |
-| Manjaro | Simulated | Pacman selection only |
-| RHEL | Simulated | DNF selection and YUM fallback logic only |
+| Linux Mint 22.3 XFCE, Pop!_OS 24.04 LTS | x86-64 | Both official live image userspaces passed in chroots |
+| Manjaro rolling | x86-64 | Official base container passed |
+| Red Hat UBI 9.9 | x86-64 | Passed with supplemental signed Rocky 9 packages |
 
-No validated native installations for the last three rows. Rolling tags can change. Check the OS release printed in each run before comparing results. Other versions, architectures, immutable systems and distributions without Qt 5 development packages remain unverified.
+The [additional distribution tests](https://github.com/ranjithkannan06/Audio-relay/actions/runs/53326506059) verify the ISO hashes and OS identifiers for Mint and Pop!_OS. Each of the four jobs builds the application, runs five CTests, tests user and system installation, checks rollback and exercises 30 offscreen relaunches. The images share the runner kernel. These tests do not boot the live desktops.
+
+Public UBI repositories omit required development packages. Only the disposable UBI test adds Rocky repositories. On subscribed RHEL use approved Red Hat repositories. A full Red Hat-only installation and legacy YUM remain unverified. Rolling tags can change. Check the OS release printed in each run before comparing results. Other versions, architectures, immutable systems and distributions without Qt 5 development packages remain unverified.
 
 ## Dependencies and repository differences
 
