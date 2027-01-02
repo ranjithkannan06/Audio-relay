@@ -1,0 +1,27 @@
+name: Additional Linux distributions
+on:
+  push:
+    paths: ['MultiAudio.Linux/**', 'Dashboard/**', '.github/workflows/extended-linux.yml']
+  pull_request:
+    paths: ['MultiAudio.Linux/**', 'Dashboard/**', '.github/workflows/extended-linux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  distributions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [linuxmint, pop, manjaro, ubi9]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          case "${{ matrix.distro }}" in
+            manjaro) bash MultiAudio.Linux/tests/container.sh manjarolinux/base:latest ;;
+            ubi9) bash MultiAudio.Linux/tests/container.sh registry.access.redhat.com/ubi9/ubi:latest ;;
+            *) bash MultiAudio.Linux/tests/live-image.sh "${{ matrix.distro }}" ;;
+          esac
